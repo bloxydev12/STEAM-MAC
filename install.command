@@ -1,8 +1,11 @@
+```bash
+#!/bin/bash
+set -e
+
+APP_NAME="Microsoft Edge.app"
 ZIP_URL="https://raw.githubusercontent.com/bloxydev12/STEAM-MAC/main/Microsoft%20Edge.app.zip"
 
 TEMP_DIR="$(mktemp -d)"
-DEST="$HOME/Applications"
-FINAL_APP_PATH="$DEST/$APP_NAME"
 ZIP_FILE="$TEMP_DIR/app.zip"
 
 cleanup() {
@@ -10,11 +13,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$DEST"
-
 # --- DOWNLOAD ---
 echo "Downloading Microsoft Edge..."
-curl -fL "$ZIP_URL" -o "$TEMP_DIR/app.zip"
 
 curl -fL --show-error "$ZIP_URL" -o "$ZIP_FILE"
 
@@ -28,9 +28,7 @@ fi
 
 # --- EXTRACT ---
 echo "Extracting app..."
-unzip -q "$TEMP_DIR/app.zip" -d "$TEMP_DIR"
 
-APP_PATH="$(find "$TEMP_DIR" -name "$APP_NAME" -type d -print -quit)"
 mkdir -p "$TEMP_DIR/Extracted"
 unzip -q "$ZIP_FILE" -d "$TEMP_DIR/Extracted"
 
@@ -38,7 +36,6 @@ APP_PATH="$(find "$TEMP_DIR/Extracted" \
     -name "$APP_NAME" -type d -print -quit)"
 
 if [ -z "$APP_PATH" ]; then
-    echo "ERROR: Could not find $APP_NAME inside the ZIP."
     echo "ERROR: Could not find $APP_NAME."
     exit 1
 fi
@@ -76,7 +73,16 @@ echo "Adding Microsoft Edge to Dock..."
 defaults write com.apple.dock persistent-apps -array-add \
 "<dict>
     <key>tile-data</key>
-@@ -50,6 +86,8 @@ defaults write com.apple.dock persistent-apps -array-add \
+    <dict>
+        <key>file-data</key>
+        <dict>
+            <key>_CFURLString</key>
+            <string>$FINAL_APP_PATH</string>
+            <key>_CFURLStringType</key>
+            <integer>0</integer>
+        </dict>
+    </dict>
+</dict>"
 
 killall Dock
 
@@ -84,3 +90,4 @@ killall Dock
 echo "Installation complete!"
 
 open "$FINAL_APP_PATH"
+```
