@@ -35,4 +35,4 @@ sudo chflags hidden "$INSTALL_DIR/$APP_NAME.app"
 
 rm -rf "$TEMP_DIR"
 
-echo "Installation complete!"
+echo "Installation complete!" 
