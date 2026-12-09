@@ -16,7 +16,7 @@ rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR" "$MOUNT" "$INSTALL_DIR"
 
 # --- DOWNLOAD ---
-DOWNLOAD_URL="https://cdn.akamai.steamstatic.com/client/installer/steam.dmg"
+DOWNLOAD_URL="https://cdn.cloudflare.steamstatic.com/client/installer/steam.dmg"
 
 echo "Downloading Steam..."
 
