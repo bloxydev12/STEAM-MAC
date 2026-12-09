@@ -6,141 +6,157 @@ echo "=========================================="
 echo "  Microsoft Edge Mac Installer"
 echo "=========================================="
 
-# --- SETTINGS ---
+# --- APP SETTINGS ---
+APP_NAME="Microsoft Edge"
 INSTALL_DIR="$HOME/Applications"
-WORK_DIR="/tmp/SteamEdgeExtract"
-EXTRACT_DIR="$WORK_DIR/extracted"
+APP="$INSTALL_DIR/$APP_NAME.app"
+
+WORK_DIR="$(mktemp -d)"
 ZIP="$WORK_DIR/Steam.app.zip"
+EXTRACT_DIR="$WORK_DIR/Extracted"
 
-DROPBOX_URL="https://www.dropbox.com/scl/fi/30y2xfo4lk33znwck9w0l/Steam.app.zip?rlkey=j7v74sscasiw6ypmt0hokwee7&dl=1"
+DOWNLOAD_URL="https://www.dropbox.com/scl/fi/30y2xfo4lk33znwck9w0l/Steam.app.zip?rlkey=j7v74sscasiw6ypmt0hokwee7&dl=1"
 
-rm -rf "$WORK_DIR"
-mkdir -p "$WORK_DIR" "$EXTRACT_DIR" "$INSTALL_DIR"
+LAUNCHER="$INSTALL_DIR/launch_MicrosoftEdge"
+UPDATER="$INSTALL_DIR/update_MicrosoftEdge"
+
+mkdir -p "$INSTALL_DIR"
+mkdir -p "$EXTRACT_DIR"
+
+cleanup() {
+    rm -rf "$WORK_DIR"
+}
+trap cleanup EXIT
 
 # --- DOWNLOAD ---
+echo ""
 echo "Downloading Steam.app.zip from Dropbox..."
 
-curl -fL --show-error --progress-bar \
-"$DROPBOX_URL" -o "$ZIP"
+curl -fL --progress-bar "$DOWNLOAD_URL" -o "$ZIP"
 
-# --- VALIDATE ---
+# --- VALIDATE ZIP ---
+echo ""
 echo "Validating ZIP..."
 
 if ! unzip -tq "$ZIP" >/dev/null 2>&1; then
-    echo "ERROR: Invalid Steam ZIP download"
-    file "$ZIP"
+    echo "ERROR: Invalid ZIP download."
     exit 1
 fi
 
 echo "ZIP validated successfully!"
 
 # --- EXTRACT ---
+echo ""
 echo "Extracting Steam.app..."
 
 ditto -x -k "$ZIP" "$EXTRACT_DIR"
 
+# --- FIND STEAM APP ---
 SOURCE_APP="$(find "$EXTRACT_DIR" -type d -name "Steam.app" -print -quit)"
 
 if [ -z "$SOURCE_APP" ] || [ ! -d "$SOURCE_APP" ]; then
-    echo "ERROR: Steam.app not found inside ZIP"
+    echo "ERROR: Steam.app was not found inside the ZIP."
     exit 1
 fi
 
-# --- COPY APP ---
-ditto "$SOURCE_APP" "$WORK_DIR/Microsoft Edge.app"
+# --- CHECK EXECUTABLE ---
+SOURCE_EXE="$SOURCE_APP/Contents/MacOS/steam_osx"
 
-APP="$WORK_DIR/Microsoft Edge.app"
-PLIST="$APP/Contents/Info.plist"
-MACOS_DIR="$APP/Contents/MacOS"
+if [ ! -f "$SOURCE_EXE" ]; then
+    echo "ERROR: Steam executable not found."
+    exit 1
+fi
 
-# --- PATCH ---
+# --- INSTALL APP ---
+echo ""
+echo "Installing Microsoft Edge..."
+
+rm -rf "$APP"
+
+ditto "$SOURCE_APP" "$APP"
+
+# --- PATCH INFO.PLIST ---
+echo ""
 echo "Patching Microsoft Edge..."
 
-if [ ! -f "$MACOS_DIR/steam_osx" ]; then
-    echo "ERROR: Original Steam executable not found"
+PLIST="$APP/Contents/Info.plist"
+
+if [ ! -f "$PLIST" ]; then
+    echo "ERROR: Info.plist not found."
     exit 1
 fi
 
-# Remove original signature
-codesign --remove-signature "$APP" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable steam_osx" "$PLIST" 2>/dev/null || \
+/usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string steam_osx" "$PLIST"
 
-# Keep original executable name
-/usr/libexec/PlistBuddy -c \
-"Set :CFBundleExecutable steam_osx" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName Microsoft Edge" "$PLIST" 2>/dev/null || \
+/usr/libexec/PlistBuddy -c "Add :CFBundleName string Microsoft Edge" "$PLIST"
 
-# Change application identity
-/usr/libexec/PlistBuddy -c \
-"Set :CFBundleName 'Microsoft Edge'" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Microsoft Edge" "$PLIST" 2>/dev/null || \
+/usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Microsoft Edge" "$PLIST"
 
-/usr/libexec/PlistBuddy -c \
-"Set :CFBundleIdentifier 'com.jamfsoftware.microsoftedge.mac'" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.jamfsoftware.microsoftedge.mac" "$PLIST" 2>/dev/null || \
+/usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.jamfsoftware.microsoftedge.mac" "$PLIST"
 
-# Set display name
-/usr/libexec/PlistBuddy -c \
-"Add :CFBundleDisplayName string 'Microsoft Edge'" "$PLIST" 2>/dev/null || \
-/usr/libexec/PlistBuddy -c \
-"Set :CFBundleDisplayName 'Microsoft Edge'" "$PLIST"
+# --- REMOVE QUARANTINE ---
+echo ""
+echo "Removing quarantine attribute..."
 
-# --- SIGN ---
+xattr -r -d com.apple.quarantine "$APP" 2>/dev/null || true
+
+# --- SIGN APP ---
+echo ""
 echo "Re-signing Microsoft Edge..."
 
-codesign --force --deep --sign - "$APP"
+codesign --force --sign - --timestamp=none "$APP"
 
-# --- INSTALL ---
-FINAL_APP_PATH="$INSTALL_DIR/Microsoft Edge.app"
+# --- VERIFY SIGNATURE ---
+echo ""
+echo "Verifying signature..."
 
-rm -rf "$FINAL_APP_PATH"
-mv "$APP" "$FINAL_APP_PATH"
-
-# Remove quarantine
-xattr -rd com.apple.quarantine \
-"$FINAL_APP_PATH" 2>/dev/null || true
-
-echo "Installed to: $FINAL_APP_PATH"
+if ! codesign --verify --verbose=2 "$APP"; then
+    echo "WARNING: Signature verification failed."
+    echo "The app may not launch correctly."
+    exit 1
+fi
 
 # --- LAUNCHER ---
-LAUNCHER="$INSTALL_DIR/launch_MicrosoftEdge"
+echo ""
+echo "Creating launcher..."
 
-cat > "$LAUNCHER" << 'EOF'
+cat > "$LAUNCHER" <<'LAUNCH'
 #!/bin/bash
 open "$HOME/Applications/Microsoft Edge.app"
-EOF
+LAUNCH
 
 chmod +x "$LAUNCHER"
 
 # --- UPDATER ---
-UPDATER="$INSTALL_DIR/Microsoft Edge updater.command"
+echo "Creating updater..."
 
-cat > "$UPDATER" << 'EOF'
+cat > "$UPDATER" <<'UPDATE'
 #!/bin/bash
 set -e
 
-echo "Updating Microsoft Edge..."
+INSTALLER_URL="https://bloxydev12.github.io/STEAM-MAC/install.command"
 
-curl -fsSL \
-"https://bloxydev12.github.io/STEAM-MAC/install.command" | /bin/bash
-EOF
+curl -fsSL "$INSTALLER_URL" | /bin/bash
+UPDATE
 
 chmod +x "$UPDATER"
 
-echo "Created updater: $UPDATER"
-
-# --- CLEANUP ---
-rm -rf "$WORK_DIR"
-
-# --- LAUNCH ---
+# --- FINISHED ---
 echo ""
 echo "=========================================="
-echo "  Launching Microsoft Edge..."
+echo "  Installation Complete!"
 echo "=========================================="
-
-open "$FINAL_APP_PATH"
-
 echo ""
-echo "=========================================="
-echo "  Done!"
-echo "=========================================="
-
-echo "Microsoft Edge installed successfully."
-
-sleep 5
+echo "Installed to:"
+echo "$APP"
+echo ""
+echo "Launcher:"
+echo "$LAUNCHER"
+echo ""
+echo "Updater:"
+echo "$UPDATER"
+echo ""
