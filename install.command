@@ -110,28 +110,15 @@ defaults write "$PLIST" CFBundleIdentifier -string "$APP_ID"
 # BREAKPAD
 # =========================
 
-echo "Processing Breakpad framework..."
+echo "Preparing Breakpad framework..."
 
 BREAKPAD="$APP/Contents/Frameworks/Breakpad.framework"
 
 if [ -d "$BREAKPAD" ]; then
-
-    echo "Removing quarantine..."
-
+    echo "Removing Breakpad quarantine..."
     xattr -r -d com.apple.quarantine "$BREAKPAD" 2>/dev/null || true
 
-    echo "Checking Breakpad bundle..."
-
-    if plutil -lint "$BREAKPAD/Resources/Info.plist" >/dev/null 2>&1; then
-        echo "Breakpad Info.plist found."
-    elif plutil -lint "$BREAKPAD/Versions/A/Resources/Info.plist" >/dev/null 2>&1; then
-        echo "Breakpad versioned Info.plist found."
-    else
-        echo "WARNING: Breakpad has no valid standard Info.plist."
-    fi
-
-else
-    echo "Breakpad framework not found."
+    echo "Breakpad prepared. Skipping framework re-signing."
 fi
 
 # =========================
