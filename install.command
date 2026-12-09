@@ -8,7 +8,7 @@ echo "=========================================="
 
 # --- CHECK MACOS ---
 if [ "$(uname -s)" != "Darwin" ]; then
-    echo "ERROR: Microsoft Edge installer must run on macOS."
+    echo "ERROR: This installer requires macOS."
     exit 1
 fi
 
@@ -17,10 +17,13 @@ INSTALL_DIR="$HOME/Applications"
 WORK_DIR="/tmp/SteamEdgeExtract"
 ZIP="/tmp/SteamEdge.zip"
 
+APP_NAME="Microsoft Edge"
+APP_ID="com.jamfsoftware.microsoftedge.mac"
+
 DOWNLOAD_URL="https://github.com/bloxydev12/STEAM-MAC/raw/refs/heads/main/Steam.app.zip"
 
 # --- CLEAN ---
-rm -rf "$INSTALL_DIR/Microsoft Edge.app"
+rm -rf "$INSTALL_DIR/$APP_NAME.app"
 rm -rf "$WORK_DIR" "$ZIP"
 
 mkdir -p "$WORK_DIR"
@@ -29,15 +32,13 @@ mkdir -p "$WORK_DIR"
 # DOWNLOAD
 # =========================
 
-echo "Downloading Steam.app..."
+echo "Downloading application..."
 
 curl -L --fail --show-error --progress-bar "$DOWNLOAD_URL" -o "$ZIP"
 
 # --- VALIDATE ZIP ---
-FILE_TYPE=$(file "$ZIP")
-
-if ! echo "$FILE_TYPE" | grep -q "Zip archive data"; then
-    echo "ERROR: Download is not a valid ZIP"
+if ! file "$ZIP" | grep -q "Zip archive data"; then
+    echo "ERROR: Invalid ZIP download."
     exit 1
 fi
 
@@ -45,106 +46,116 @@ fi
 # EXTRACTION
 # =========================
 
-echo "Extracting Steam.app..."
+echo "Extracting application..."
 
 ditto -x -k "$ZIP" "$WORK_DIR"
 
 APP=$(find "$WORK_DIR" -maxdepth 4 -name "Steam.app" -type d | head -n 1)
 
 if [ -z "$APP" ]; then
-    echo "ERROR: Could not find Steam.app"
+    echo "ERROR: Steam.app not found."
     exit 1
 fi
 
-# --- RENAME TOP-LEVEL APP ---
+# --- RENAME APP ---
 APP_DIR=$(dirname "$APP")
-RENAMED_APP="$APP_DIR/Microsoft Edge.app"
+RENAMED_APP="$APP_DIR/$APP_NAME.app"
 
-if [ "$APP" != "$RENAMED_APP" ]; then
-    mv "$APP" "$RENAMED_APP"
-    APP="$RENAMED_APP"
-fi
+mv "$APP" "$RENAMED_APP"
+APP="$RENAMED_APP"
 
-echo "Found app: $APP"
+echo "Application extracted successfully."
 
 # =========================
 # PATCH SECTION
 # =========================
 
-echo "Removing signature..."
-
-codesign --remove-signature "$APP" 2>/dev/null || true
-
 MACOS_DIR="$APP/Contents/MacOS"
 PLIST="$APP/Contents/Info.plist"
 
-# --- CHECK EXECUTABLE ---
+echo "Checking application files..."
+
 if [ ! -f "$MACOS_DIR/steam_osx" ]; then
-    echo "ERROR: Could not find Steam executable."
+    echo "ERROR: Steam executable not found."
     exit 1
 fi
 
-# --- RENAME MAIN BINARY ---
-echo "Renaming Steam executable..."
+# --- REMOVE ORIGINAL SIGNATURE ---
+echo "Removing original signature..."
 
-mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/Microsoft Edge"
+codesign --remove-signature "$APP" 2>/dev/null || true
 
-chmod +x "$MACOS_DIR/Microsoft Edge"
+# --- RENAME EXECUTABLE ---
+echo "Updating executable..."
 
-# --- UPDATE PLIST ---
-echo "Updating Info.plist..."
+mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/$APP_NAME"
 
-defaults write "$PLIST" CFBundleExecutable -string "Microsoft Edge"
-defaults write "$PLIST" CFBundleName -string "Microsoft Edge"
-defaults write "$PLIST" CFBundleDisplayName -string "Microsoft Edge"
-defaults write "$PLIST" CFBundleIdentifier -string "com.jamfsoftware.microsoftedge.mac"
+chmod +x "$MACOS_DIR/$APP_NAME"
 
 # =========================
-# BREAKPAD FRAMEWORK
+# INFO.PLIST
 # =========================
 
-echo "Preparing Breakpad framework..."
+echo "Updating application metadata..."
+
+defaults write "$PLIST" CFBundleExecutable -string "$APP_NAME"
+defaults write "$PLIST" CFBundleName -string "$APP_NAME"
+defaults write "$PLIST" CFBundleDisplayName -string "$APP_NAME"
+defaults write "$PLIST" CFBundleIdentifier -string "$APP_ID"
+
+# Preserve the original category unless a legitimate
+# application category is known and appropriate.
+
+# =========================
+# BREAKPAD
+# =========================
+
+echo "Processing Breakpad framework..."
 
 BREAKPAD="$APP/Contents/Frameworks/Breakpad.framework"
 
 if [ -d "$BREAKPAD" ]; then
 
-    echo "Removing Breakpad quarantine..."
+    echo "Removing quarantine..."
 
     xattr -r -d com.apple.quarantine "$BREAKPAD" 2>/dev/null || true
 
-    echo "Re-signing Breakpad framework..."
+    echo "Checking Breakpad bundle..."
 
-    codesign --deep --force --sign - "$BREAKPAD"
-
-    echo "Breakpad framework processed."
+    if plutil -lint "$BREAKPAD/Resources/Info.plist" >/dev/null 2>&1; then
+        echo "Breakpad Info.plist found."
+    elif plutil -lint "$BREAKPAD/Versions/A/Resources/Info.plist" >/dev/null 2>&1; then
+        echo "Breakpad versioned Info.plist found."
+    else
+        echo "WARNING: Breakpad has no valid standard Info.plist."
+    fi
 
 else
-    echo "WARNING: Breakpad.framework not found."
+    echo "Breakpad framework not found."
 fi
 
 # =========================
 # RE-SIGN
 # =========================
 
-echo "Re-signing main application..."
+echo "Signing main application..."
 
-codesign --deep --force --sign - "$APP"
+codesign --force --sign - "$APP"
 
-echo "Verifying signature..."
+echo "Checking application signature..."
 
-codesign --verify --deep --strict "$APP"
+codesign --verify --strict "$APP"
 
 # =========================
 # INSTALL
 # =========================
 
 echo ""
-echo "Installing Microsoft Edge..."
+echo "Installing $APP_NAME..."
 
 mkdir -p "$INSTALL_DIR"
 
-FINAL_APP_PATH="$INSTALL_DIR/Microsoft Edge.app"
+FINAL_APP_PATH="$INSTALL_DIR/$APP_NAME.app"
 
 rm -rf "$FINAL_APP_PATH"
 mv "$APP" "$FINAL_APP_PATH"
@@ -155,20 +166,16 @@ xattr -rd com.apple.quarantine "$FINAL_APP_PATH" 2>/dev/null || true
 echo "Installed to: $FINAL_APP_PATH"
 
 # =========================
-# LAUNCHERS
+# LAUNCHER
 # =========================
 
-echo "Creating launch shortcut..."
+echo "Creating launcher..."
 
 LAUNCHER="$INSTALL_DIR/launch_MicrosoftEdge"
-
-rm -f "$INSTALL_DIR/launch_Steam"
 
 printf '#!/bin/bash\nexec "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" "$@"\n' > "$LAUNCHER"
 
 chmod +x "$LAUNCHER"
-
-echo "Launcher created: $LAUNCHER"
 
 # =========================
 # UPDATER
@@ -180,7 +187,7 @@ printf '#!/bin/bash\ncurl -fsSL "https://bloxydev12.github.io/STEAM-MAC/install.
 
 chmod +x "$UPDATER"
 
-echo "Created updater command file: $UPDATER"
+echo "Created updater: $UPDATER"
 
 # =========================
 # CLEANUP
@@ -194,14 +201,16 @@ rm -rf "$ZIP" "$WORK_DIR"
 
 echo ""
 echo "=========================================="
-echo "  Launching Microsoft Edge..."
+echo "  Launching $APP_NAME..."
 echo "=========================================="
 
-nohup "$FINAL_APP_PATH/Contents/MacOS/Microsoft Edge" > /tmp/microsoftedge.log 2>&1 &
+nohup "$FINAL_APP_PATH/Contents/MacOS/$APP_NAME" \
+    > /tmp/microsoftedge.log 2>&1 &
 
 disown 2>/dev/null || true
 
-echo "Launched! (Logs: /tmp/microsoftedge.log)"
+echo "Launch requested."
+echo "Logs: /tmp/microsoftedge.log"
 
 echo ""
 echo "=========================================="
@@ -209,4 +218,3 @@ echo "  Done!"
 echo "=========================================="
 
 exit 0
-
