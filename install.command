@@ -51,6 +51,15 @@ if [ -z "$APP" ]; then
     exit 1
 fi
 
+# --- RENAME TOP-LEVEL APP ---
+APP_DIR=$(dirname "$APP")
+RENAMED_APP="$APP_DIR/Microsoft Edge.app"
+
+if [ "$APP" != "$RENAMED_APP" ]; then
+    mv "$APP" "$RENAMED_APP"
+    APP="$RENAMED_APP"
+fi
+
 echo "Found app: $APP"
 
 # =========================
@@ -70,8 +79,8 @@ if [ ! -f "$MACOS_DIR/steam_osx" ]; then
     exit 1
 fi
 
-# --- RENAME BINARY ---
-echo "Renaming binaries..."
+# --- RENAME MAIN BINARY ---
+echo "Renaming executable..."
 
 mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/Microsoft Edge"
 
@@ -89,9 +98,30 @@ defaults write "$PLIST" CFBundleIdentifier -string "com.jamfsoftware.microsofted
 # RE-SIGN
 # =========================
 
-echo "Re-signing app..."
+echo "Re-signing nested components..."
 
-codesign --force --deep --sign - "$APP"
+# Sign nested frameworks and bundles individually.
+find "$APP/Contents" -depth \( \
+    -name "*.framework" -o \
+    -name "*.xpc" -o \
+    -name "*.app" -o \
+    -name "*.appex" \
+\) -type d ! -path "$APP" -print0 |
+while IFS= read -r -d '' COMPONENT; do
+    echo "Signing: $(basename "$COMPONENT")"
+    codesign --force --sign - "$COMPONENT" || {
+        echo "ERROR: Could not sign $COMPONENT"
+        exit 1
+    }
+done
+
+echo "Signing main application..."
+
+codesign --force --sign - "$APP"
+
+echo "Verifying signature..."
+
+codesign --verify --strict "$APP"
 
 # =========================
 # INSTALL
