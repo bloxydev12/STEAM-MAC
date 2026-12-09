@@ -3,10 +3,10 @@
 set -e
 
 echo "=========================================="
-echo "  Steam Mac Installer"
+echo "  Microsoft Edge Mac Installer"
 echo "=========================================="
 
-# --- CLEAN ---
+# --- SETTINGS ---
 INSTALL_DIR="$HOME/Applications"
 WORK_DIR="/tmp/SteamEdgeExtract"
 DMG="$WORK_DIR/steam.dmg"
@@ -20,12 +20,15 @@ DOWNLOAD_URL="https://cdn.cloudflare.steamstatic.com/client/installer/steam.dmg"
 
 echo "Downloading Steam..."
 
-curl -L --fail --show-error --progress-bar \
+curl -fL --show-error --progress-bar \
 "$DOWNLOAD_URL" -o "$DMG"
 
 # --- VALIDATE ---
-if ! file "$DMG" | grep -qi "Apple Disk Image"; then
+echo "Validating DMG..."
+
+if ! hdiutil imageinfo "$DMG" >/dev/null 2>&1; then
     echo "ERROR: Invalid DMG download"
+    file "$DMG"
     exit 1
 fi
 
@@ -51,24 +54,17 @@ APP="$WORK_DIR/Microsoft Edge.app"
 PLIST="$APP/Contents/Info.plist"
 MACOS_DIR="$APP/Contents/MacOS"
 
-# =========================
-# PATCH SECTION
-# =========================
-
+# --- PATCH ---
 echo "Patching Microsoft Edge..."
 
-# Remove original signature
 codesign --remove-signature "$APP" 2>/dev/null || true
 
-# Rename main executable
 if [ -f "$MACOS_DIR/steam_osx" ]; then
     mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/Microsoft Edge"
 else
     echo "ERROR: steam_osx executable not found"
     exit 1
 fi
-
-echo "Renamed executable: steam_osx -> Microsoft Edge"
 
 # Update Info.plist
 /usr/libexec/PlistBuddy -c \
@@ -80,7 +76,6 @@ echo "Renamed executable: steam_osx -> Microsoft Edge"
 /usr/libexec/PlistBuddy -c \
 "Set :CFBundleIdentifier 'com.jamfsoftware.microsoftedge.mac'" "$PLIST"
 
-# Add display name
 /usr/libexec/PlistBuddy -c \
 "Add :CFBundleDisplayName string 'Microsoft Edge'" "$PLIST" 2>/dev/null || \
 /usr/libexec/PlistBuddy -c \
@@ -99,7 +94,6 @@ FINAL_APP_PATH="$INSTALL_DIR/Microsoft Edge.app"
 rm -rf "$FINAL_APP_PATH"
 mv "$APP" "$FINAL_APP_PATH"
 
-# Remove quarantine
 xattr -rd com.apple.quarantine "$FINAL_APP_PATH" 2>/dev/null || true
 
 echo "Installed to: $FINAL_APP_PATH"
@@ -129,9 +123,14 @@ mkdir -p "$MOUNT"
 
 echo "Downloading Steam..."
 
-curl -L --fail --show-error \
-"https://cdn.akamai.steamstatic.com/client/installer/steam.dmg" \
+curl -fL --show-error --progress-bar \
+"https://cdn.cloudflare.steamstatic.com/client/installer/steam.dmg" \
 -o "$WORK/steam.dmg"
+
+if ! hdiutil imageinfo "$WORK/steam.dmg" >/dev/null 2>&1; then
+    echo "ERROR: Invalid DMG download"
+    exit 1
+fi
 
 hdiutil attach "$WORK/steam.dmg" \
 -nobrowse -readonly -mountpoint "$MOUNT"
@@ -175,6 +174,7 @@ xattr -rd com.apple.quarantine \
 rm -rf "$WORK"
 
 echo "Updated successfully!"
+
 open "$HOME/Applications/Microsoft Edge.app"
 EOF
 
@@ -197,6 +197,6 @@ echo ""
 echo "=========================================="
 echo "  Done!"
 echo "=========================================="
-echo ""
+
 echo "Microsoft Edge app bundle installed."
 sleep 5
