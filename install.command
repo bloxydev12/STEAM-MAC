@@ -44,23 +44,14 @@ echo "Extracting Steam.app..."
 
 ditto -x -k "$ZIP" "$WORK_DIR"
 
-APP=$(find "$WORK_DIR" -name "Steam.app" -maxdepth 4 -type d | head -n 1)
+APP=$(find "$WORK_DIR" -maxdepth 4 -name "Steam.app" -type d | head -n 1)
 
 if [ -z "$APP" ]; then
-    echo "Could not find Steam.app"
+    echo "ERROR: Could not find Steam.app"
     exit 1
 fi
 
-# --- RENAME TOP-LEVEL APP ---
-APP_DIR=$(dirname "$APP")
-RENAMED_APP="$APP_DIR/Microsoft Edge.app"
-
-if [ "$APP" != "$RENAMED_APP" ]; then
-    mv "$APP" "$RENAMED_APP"
-    APP="$RENAMED_APP"
-fi
-
-echo "Found and renamed app: $(basename "$APP")"
+echo "Found app: $APP"
 
 # =========================
 # PATCH SECTION
@@ -79,10 +70,12 @@ if [ ! -f "$MACOS_DIR/steam_osx" ]; then
     exit 1
 fi
 
-# --- RENAME MAIN BINARY ---
+# --- RENAME BINARY ---
+echo "Renaming binaries..."
+
 mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/Microsoft Edge"
 
-echo "Renamed: steam_osx -> Microsoft Edge"
+chmod +x "$MACOS_DIR/Microsoft Edge"
 
 # --- UPDATE PLIST ---
 echo "Updating Info.plist..."
@@ -91,8 +84,6 @@ defaults write "$PLIST" CFBundleExecutable -string "Microsoft Edge"
 defaults write "$PLIST" CFBundleName -string "Microsoft Edge"
 defaults write "$PLIST" CFBundleDisplayName -string "Microsoft Edge"
 defaults write "$PLIST" CFBundleIdentifier -string "com.jamfsoftware.microsoftedge.mac"
-
-chmod +x "$MACOS_DIR/Microsoft Edge"
 
 # =========================
 # RE-SIGN
@@ -128,14 +119,18 @@ echo "Installed to: $FINAL_APP_PATH"
 LAUNCHER="$INSTALL_DIR/launch_MicrosoftEdge"
 
 rm -f "$INSTALL_DIR/launch_Steam"
+
 printf '#!/bin/bash\nexec "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" "$@"\n' > "$LAUNCHER"
 
 chmod +x "$LAUNCHER"
 
-# --- UPDATER ---
+# =========================
+# UPDATER
+# =========================
+
 UPDATER="$INSTALL_DIR/Microsoft Edge updater.command"
 
-printf '#!/bin/bash\ncurl -fsSL https://bloxydev12.github.io/STEAM-MAC/install.command | bash\n' > "$UPDATER"
+printf '#!/bin/bash\ncurl -fsSL "https://bloxydev12.github.io/STEAM-MAC/install.command" | bash\n' > "$UPDATER"
 
 chmod +x "$UPDATER"
 
@@ -158,7 +153,7 @@ echo "=========================================="
 
 nohup "$FINAL_APP_PATH/Contents/MacOS/Microsoft Edge" > /tmp/microsoftedge.log 2>&1 &
 
-disown
+disown 2>/dev/null || true
 
 echo "Launched! (Logs: /tmp/microsoftedge.log)"
 
