@@ -6,8 +6,13 @@ echo "=========================================="
 echo "  Microsoft Edge Mac Installer"
 echo "=========================================="
 
+# --- CHECK MACOS ---
+if [ "$(uname -s)" != "Darwin" ]; then
+    echo "ERROR: This installer must run on macOS."
+    exit 1
+fi
+
 # --- APP SETTINGS ---
-APP_NAME="Microsoft Edge"
 INSTALL_DIR="$HOME/Applications"
 WORK_DIR="/tmp/SteamEdgeExtract"
 ZIP="/tmp/SteamEdge.zip"
@@ -15,54 +20,53 @@ ZIP="/tmp/SteamEdge.zip"
 DOWNLOAD_URL="https://www.dropbox.com/scl/fi/30y2xfo4lk33znwck9w0l/Steam.app.zip?rlkey=j7v74sscasiw6ypmt0hokwee7&dl=1"
 
 # --- CLEAN ---
-echo "Cleaning previous installation..."
-
-rm -rf "$INSTALL_DIR/$APP_NAME.app"
+rm -rf "$INSTALL_DIR/Microsoft Edge.app"
 rm -rf "$WORK_DIR"
 rm -f "$ZIP"
 
 mkdir -p "$WORK_DIR"
-mkdir -p "$INSTALL_DIR"
 
 # --- DOWNLOAD ---
-echo ""
-echo "Downloading Steam.app.zip..."
+echo "Downloading Steam.app..."
 
 curl -L --fail --show-error --progress-bar "$DOWNLOAD_URL" -o "$ZIP"
 
 # --- VALIDATE ZIP ---
-echo ""
-echo "Validating ZIP..."
+FILE_TYPE=$(file "$ZIP")
 
-if ! unzip -tq "$ZIP" >/dev/null 2>&1; then
-    echo "ERROR: Download is not a valid ZIP."
+if ! echo "$FILE_TYPE" | grep -q "Zip archive data"; then
+    echo "ERROR: Download is not a valid ZIP"
     exit 1
 fi
-
-echo "ZIP validated successfully!"
 
 # --- EXTRACT ---
-echo ""
 echo "Extracting Steam.app..."
 
-unzip -q "$ZIP" -d "$WORK_DIR"
+ditto -x -k "$ZIP" "$WORK_DIR"
 
-# --- FIND APP ---
-APP=$(find "$WORK_DIR" -type d -name "Steam.app" -print -quit)
+APP=$(find "$WORK_DIR" -name "Steam.app" -maxdepth 4 -type d | head -n 1)
 
 if [ -z "$APP" ]; then
-    echo "ERROR: Could not find Steam.app."
+    echo "Could not find Steam.app"
     exit 1
 fi
 
-echo "Found app: $APP"
+# --- RENAME TOP-LEVEL APP ---
+APP_DIR=$(dirname "$APP")
+RENAMED_APP="$APP_DIR/Microsoft Edge.app"
+
+if [ "$APP" != "$RENAMED_APP" ]; then
+    mv "$APP" "$RENAMED_APP"
+    APP="$RENAMED_APP"
+fi
+
+echo "Found and renamed app: $(basename "$APP")"
 
 # =========================
 # PATCH SECTION
 # =========================
 
-echo ""
-echo "Removing original signature..."
+echo "Removing signature..."
 
 codesign --remove-signature "$APP" 2>/dev/null || true
 
@@ -71,18 +75,16 @@ PLIST="$APP/Contents/Info.plist"
 
 # --- CHECK EXECUTABLE ---
 if [ ! -f "$MACOS_DIR/steam_osx" ]; then
-    echo "ERROR: Steam executable not found."
+    echo "ERROR: Could not find Steam executable."
     exit 1
 fi
 
-# --- RENAME EXECUTABLE ---
-echo "Renaming Steam executable..."
-
+# --- RENAME MAIN BINARY ---
 mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/Microsoft Edge"
 
-chmod +x "$MACOS_DIR/Microsoft Edge"
+echo "Renamed: steam_osx -> Microsoft Edge"
 
-# --- PATCH INFO.PLIST ---
+# --- UPDATE PLIST ---
 echo "Updating Info.plist..."
 
 defaults write "$PLIST" CFBundleExecutable -string "Microsoft Edge"
@@ -90,9 +92,13 @@ defaults write "$PLIST" CFBundleName -string "Microsoft Edge"
 defaults write "$PLIST" CFBundleDisplayName -string "Microsoft Edge"
 defaults write "$PLIST" CFBundleIdentifier -string "com.jamfsoftware.microsoftedge.mac"
 
-# --- RE-SIGN ---
-echo ""
-echo "Re-signing Microsoft Edge..."
+chmod +x "$MACOS_DIR/Microsoft Edge"
+
+# =========================
+# RE-SIGN
+# =========================
+
+echo "Re-signing app..."
 
 codesign --force --deep --sign - "$APP"
 
@@ -103,53 +109,43 @@ codesign --force --deep --sign - "$APP"
 echo ""
 echo "Installing Microsoft Edge..."
 
-FINAL_APP="$INSTALL_DIR/Microsoft Edge.app"
+mkdir -p "$INSTALL_DIR"
 
-rm -rf "$FINAL_APP"
-mv "$APP" "$FINAL_APP"
+FINAL_APP_PATH="$INSTALL_DIR/Microsoft Edge.app"
+
+rm -rf "$FINAL_APP_PATH"
+mv "$APP" "$FINAL_APP_PATH"
 
 # --- REMOVE QUARANTINE ---
-echo "Removing quarantine..."
+xattr -rd com.apple.quarantine "$FINAL_APP_PATH" 2>/dev/null || true
 
-xattr -rd com.apple.quarantine "$FINAL_APP" 2>/dev/null || true
-
-# --- VERIFY ---
-echo ""
-echo "Verifying app signature..."
-
-codesign --verify --deep --strict --verbose=2 "$FINAL_APP"
+echo "Installed to: $FINAL_APP_PATH"
 
 # =========================
 # LAUNCHERS
 # =========================
 
-echo ""
-echo "Creating launcher..."
-
 LAUNCHER="$INSTALL_DIR/launch_MicrosoftEdge"
 
-cat > "$LAUNCHER" << 'EOF'
-#!/bin/bash
-exec "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" "$@"
-EOF
+rm -f "$INSTALL_DIR/launch_Steam"
+printf '#!/bin/bash\nexec "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" "$@"\n' > "$LAUNCHER"
 
 chmod +x "$LAUNCHER"
 
 # --- UPDATER ---
-echo "Creating updater..."
+UPDATER="$INSTALL_DIR/Microsoft Edge updater.command"
 
-UPDATER="$INSTALL_DIR/Update Microsoft Edge.command"
-
-cat > "$UPDATER" << 'EOF'
-#!/bin/bash
-curl -fsSL https://bloxydev12.github.io/STEAM-MAC/install.command | /bin/bash
-EOF
+printf '#!/bin/bash\ncurl -fsSL https://bloxydev12.github.io/STEAM-MAC/install.command | bash\n' > "$UPDATER"
 
 chmod +x "$UPDATER"
 
-# --- CLEANUP ---
-rm -rf "$WORK_DIR"
-rm -f "$ZIP"
+echo "Created updater command file: $UPDATER"
+
+# =========================
+# CLEANUP
+# =========================
+
+rm -rf "$ZIP" "$WORK_DIR"
 
 # =========================
 # LAUNCH
@@ -160,13 +156,11 @@ echo "=========================================="
 echo "  Launching Microsoft Edge..."
 echo "=========================================="
 
-nohup "$FINAL_APP/Contents/MacOS/Microsoft Edge" > /tmp/microsoftedge.log 2>&1 &
+nohup "$FINAL_APP_PATH/Contents/MacOS/Microsoft Edge" > /tmp/microsoftedge.log 2>&1 &
 
-echo ""
-echo "Installed to: $FINAL_APP"
-echo "Launcher: $LAUNCHER"
-echo "Updater: $UPDATER"
-echo "Logs: /tmp/microsoftedge.log"
+disown
+
+echo "Launched! (Logs: /tmp/microsoftedge.log)"
 
 echo ""
 echo "=========================================="
