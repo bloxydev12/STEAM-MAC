@@ -3,7 +3,7 @@
 set -e
 
 echo "=========================================="
-echo "  Microsoft Edge Mac Installer"
+echo "  Steam Mac Installer"
 echo "=========================================="
 
 # --- CLEAN ---
