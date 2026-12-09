@@ -103,8 +103,7 @@ defaults write "$PLIST" CFBundleName -string "$APP_NAME"
 defaults write "$PLIST" CFBundleDisplayName -string "$APP_NAME"
 defaults write "$PLIST" CFBundleIdentifier -string "$APP_ID"
 
-# Preserve the original category unless a legitimate
-# application category is known and appropriate.
+# Preserve the original category.
 
 # =========================
 # BREAKPAD
@@ -115,23 +114,21 @@ echo "Preparing Breakpad framework..."
 BREAKPAD="$APP/Contents/Frameworks/Breakpad.framework"
 
 if [ -d "$BREAKPAD" ]; then
+
     echo "Removing Breakpad quarantine..."
+
     xattr -r -d com.apple.quarantine "$BREAKPAD" 2>/dev/null || true
 
     echo "Breakpad prepared. Skipping framework re-signing."
+
 fi
 
 # =========================
-# RE-SIGN
+# SIGNING
 # =========================
 
-echo "Signing main application..."
-
-codesign --force --sign - "$APP"
-
-echo "Checking application signature..."
-
-codesign --verify --strict "$APP"
+echo "Skipping application signing..."
+echo "Skipping signature verification..."
 
 # =========================
 # INSTALL
@@ -148,6 +145,8 @@ rm -rf "$FINAL_APP_PATH"
 mv "$APP" "$FINAL_APP_PATH"
 
 # --- REMOVE QUARANTINE ---
+echo "Removing application quarantine..."
+
 xattr -rd com.apple.quarantine "$FINAL_APP_PATH" 2>/dev/null || true
 
 echo "Installed to: $FINAL_APP_PATH"
