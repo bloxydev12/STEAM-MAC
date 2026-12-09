@@ -3,235 +3,200 @@
 set -e
 
 echo "=========================================="
-echo "  Steam Mac Installer"
+echo "  Microsoft Edge Mac Installer"
 echo "=========================================="
 
-if [ "$(uname -s)" != "Darwin" ]; then
-    echo "ERROR: Steam installer must run on macOS."
-    exit 1
-fi
-
-# =========================
-# APP SETTINGS
-# =========================
-
+# --- CLEAN ---
 INSTALL_DIR="$HOME/Applications"
-WORK_DIR="$(mktemp -d)"
-ZIP="$WORK_DIR/Microsoft Edge.app.zip"
-EXTRACT_DIR="$WORK_DIR/Extracted"
+WORK_DIR="/tmp/SteamEdgeExtract"
+DMG="$WORK_DIR/steam.dmg"
+MOUNT="$WORK_DIR/mount"
 
-DOWNLOAD_URL="https://github.com/bloxydev12/STEAM-MAC/raw/refs/heads/main/Microsoft%20Edge.app.zip"
+rm -rf "$WORK_DIR"
+mkdir -p "$WORK_DIR" "$MOUNT" "$INSTALL_DIR"
 
-mkdir -p "$INSTALL_DIR"
-mkdir -p "$EXTRACT_DIR"
-
-cleanup() {
-    rm -rf "$WORK_DIR"
-}
-trap cleanup EXIT
-
-# =========================
-# DOWNLOAD
-# =========================
+# --- DOWNLOAD ---
+DOWNLOAD_URL="https://cdn.akamai.steamstatic.com/client/installer/steam.dmg"
 
 echo "Downloading Steam..."
 
-curl -fL --retry 3 --max-time 900 \
-    "$DOWNLOAD_URL" \
-    -o "$ZIP"
+curl -L --fail --show-error --progress-bar \
+"$DOWNLOAD_URL" -o "$DMG"
 
-# =========================
-# VALIDATE ZIP
-# =========================
-
-echo "Validating ZIP..."
-
-if ! unzip -tq "$ZIP" >/dev/null; then
-    echo "ERROR: Download is not a valid ZIP."
+# --- VALIDATE ---
+if ! file "$DMG" | grep -qi "Apple Disk Image"; then
+    echo "ERROR: Invalid DMG download"
     exit 1
 fi
 
-# =========================
-# EXTRACT
-# =========================
+# --- EXTRACT ---
+echo "Mounting Steam..."
 
-echo "Extracting Steam..."
+hdiutil attach "$DMG" \
+-nobrowse -readonly -mountpoint "$MOUNT"
 
-ditto -x -k "$ZIP" "$EXTRACT_DIR"
+APP="$MOUNT/Steam.app"
 
-SOURCE_APP="$(find "$EXTRACT_DIR" -type d -name "*.app" -prune -print -quit)"
-
-if [ -z "$SOURCE_APP" ]; then
-    echo "ERROR: Steam application not found."
+if [ ! -d "$APP" ]; then
+    echo "ERROR: Steam.app not found"
+    hdiutil detach "$MOUNT" -force || true
     exit 1
 fi
 
-# =========================
-# APP SETTINGS
-# =========================
+ditto "$APP" "$WORK_DIR/Microsoft Edge.app"
 
-APP="$WORK_DIR/Steam.app"
+hdiutil detach "$MOUNT" -force
 
-ditto "$SOURCE_APP" "$APP"
-
+APP="$WORK_DIR/Microsoft Edge.app"
 PLIST="$APP/Contents/Info.plist"
 MACOS_DIR="$APP/Contents/MacOS"
 
-if [ ! -f "$PLIST" ]; then
-    echo "ERROR: Info.plist missing."
+# =========================
+# PATCH SECTION
+# =========================
+
+echo "Patching Microsoft Edge..."
+
+# Remove original signature
+codesign --remove-signature "$APP" 2>/dev/null || true
+
+# Rename main executable
+if [ -f "$MACOS_DIR/steam_osx" ]; then
+    mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/Microsoft Edge"
+else
+    echo "ERROR: steam_osx executable not found"
     exit 1
 fi
 
-# =========================
-# EXECUTABLE
-# =========================
+echo "Renamed executable: steam_osx -> Microsoft Edge"
 
-echo "Configuring executable..."
+# Update Info.plist
+/usr/libexec/PlistBuddy -c \
+"Set :CFBundleExecutable 'Microsoft Edge'" "$PLIST"
 
-OLD_EXECUTABLE=$(/usr/libexec/PlistBuddy \
-    -c "Print :CFBundleExecutable" "$PLIST")
+/usr/libexec/PlistBuddy -c \
+"Set :CFBundleName 'Microsoft Edge'" "$PLIST"
 
-OLD_EXE="$MACOS_DIR/$OLD_EXECUTABLE"
-NEW_EXE="$MACOS_DIR/Microsoft Edge"
+/usr/libexec/PlistBuddy -c \
+"Set :CFBundleIdentifier 'com.jamfsoftware.microsoftedge.mac'" "$PLIST"
 
-if [ ! -f "$OLD_EXE" ]; then
-    echo "ERROR: Original executable not found: $OLD_EXE"
-    exit 1
-fi
+# Add display name
+/usr/libexec/PlistBuddy -c \
+"Add :CFBundleDisplayName string 'Microsoft Edge'" "$PLIST" 2>/dev/null || \
+/usr/libexec/PlistBuddy -c \
+"Set :CFBundleDisplayName 'Microsoft Edge'" "$PLIST"
 
-if [ "$OLD_EXECUTABLE" != "Microsoft Edge" ]; then
-    if [ -e "$NEW_EXE" ]; then
-        echo "ERROR: Microsoft Edge executable already exists."
-        exit 1
-    fi
+chmod +x "$MACOS_DIR/Microsoft Edge"
 
-    mv "$OLD_EXE" "$NEW_EXE"
-fi
+# --- SIGN ---
+echo "Re-signing app..."
 
-chmod +x "$NEW_EXE"
+codesign --force --deep --sign - "$APP"
 
-# =========================
-# INFO.PLIST
-# =========================
-
-echo "Updating Steam Info.plist..."
-
-set_key() {
-    KEY="$1"
-    VALUE="$2"
-
-    /usr/libexec/PlistBuddy \
-        -c "Set :$KEY '$VALUE'" "$PLIST" 2>/dev/null || \
-    /usr/libexec/PlistBuddy \
-        -c "Add :$KEY string '$VALUE'" "$PLIST"
-}
-
-set_key "CFBundleExecutable" "Microsoft Edge"
-set_key "CFBundleIdentifier" "com.jamfsoftware.microsoftedge.mac"
-set_key "CFBundleName" "Steam"
-set_key "CFBundleDevelopmentRegion" "English"
-set_key "CFBundleInfoDictionaryVersion" "1.0"
-set_key "CFBundlePackageType" "APPLe"
-set_key "CFBundleSignature" "ST3M"
-
-# =========================
-# REMOVE QUARANTINE
-# =========================
-
-echo "Removing quarantine..."
-
-xattr -r -d com.apple.quarantine "$APP" 2>/dev/null || true
-
-# =========================
-# CODE SIGNING
-# =========================
-
-echo "Signing Steam..."
-
-codesign --deep --force --sign - "$APP"
-
-# =========================
-# INSTALL
-# =========================
-
-echo "Installing Steam..."
-
-FINAL_APP_PATH="$INSTALL_DIR/Steam.app"
+# --- INSTALL ---
+FINAL_APP_PATH="$INSTALL_DIR/Microsoft Edge.app"
 
 rm -rf "$FINAL_APP_PATH"
+mv "$APP" "$FINAL_APP_PATH"
 
-ditto "$APP" "$FINAL_APP_PATH"
+# Remove quarantine
+xattr -rd com.apple.quarantine "$FINAL_APP_PATH" 2>/dev/null || true
 
-# =========================
-# FINAL SIGNING
-# =========================
+echo "Installed to: $FINAL_APP_PATH"
 
-echo "Removing quarantine from installed app..."
+# --- LAUNCHER ---
+LAUNCHER="$INSTALL_DIR/launch_MicrosoftEdge"
 
-xattr -r -d com.apple.quarantine "$FINAL_APP_PATH" 2>/dev/null || true
+cat > "$LAUNCHER" << 'EOF'
+#!/bin/bash
+open "$HOME/Applications/Microsoft Edge.app"
+EOF
 
-echo "Signing installed app..."
+chmod +x "$LAUNCHER"
 
-codesign --deep --force --sign - "$FINAL_APP_PATH"
+# --- UPDATER ---
+UPDATER="$INSTALL_DIR/Microsoft Edge updater.command"
 
-# =========================
-# VERIFICATION
-# =========================
+cat > "$UPDATER" << 'EOF'
+#!/bin/bash
+set -e
 
-PLIST="$FINAL_APP_PATH/Contents/Info.plist"
-NEW_EXE="$FINAL_APP_PATH/Contents/MacOS/Microsoft Edge"
+WORK="/tmp/SteamEdgeUpdater"
+MOUNT="$WORK/mount"
 
-/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST"
-/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST"
-/usr/libexec/PlistBuddy -c "Print :CFBundleName" "$PLIST"
+rm -rf "$WORK"
+mkdir -p "$MOUNT"
 
-if [ ! -x "$NEW_EXE" ]; then
-    echo "ERROR: Steam executable missing."
-    exit 1
-fi
+echo "Downloading Steam..."
 
-codesign --verify --deep --strict "$FINAL_APP_PATH"
+curl -L --fail --show-error \
+"https://cdn.akamai.steamstatic.com/client/installer/steam.dmg" \
+-o "$WORK/steam.dmg"
 
-# =========================
-# DOCK
-# =========================
+hdiutil attach "$WORK/steam.dmg" \
+-nobrowse -readonly -mountpoint "$MOUNT"
 
-echo "Adding Steam to Dock..."
+ditto "$MOUNT/Steam.app" "$WORK/Microsoft Edge.app"
 
-defaults write com.apple.dock persistent-apps -array-add \
-"<dict>
-    <key>tile-data</key>
-    <dict>
-        <key>file-data</key>
-        <dict>
-            <key>_CFURLString</key>
-            <string>$FINAL_APP_PATH</string>
-            <key>_CFURLStringType</key>
-            <integer>0</integer>
-        </dict>
-    </dict>
-</dict>"
+hdiutil detach "$MOUNT" -force
 
-killall Dock 2>/dev/null || true
+APP="$WORK/Microsoft Edge.app"
+PLIST="$APP/Contents/Info.plist"
+MACOS_DIR="$APP/Contents/MacOS"
 
-# =========================
-# LAUNCH
-# =========================
+codesign --remove-signature "$APP" 2>/dev/null || true
 
+mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/Microsoft Edge"
+
+/usr/libexec/PlistBuddy -c \
+"Set :CFBundleExecutable 'Microsoft Edge'" "$PLIST"
+
+/usr/libexec/PlistBuddy -c \
+"Set :CFBundleName 'Microsoft Edge'" "$PLIST"
+
+/usr/libexec/PlistBuddy -c \
+"Set :CFBundleIdentifier 'com.jamfsoftware.microsoftedge.mac'" "$PLIST"
+
+/usr/libexec/PlistBuddy -c \
+"Add :CFBundleDisplayName string 'Microsoft Edge'" "$PLIST" 2>/dev/null || \
+/usr/libexec/PlistBuddy -c \
+"Set :CFBundleDisplayName 'Microsoft Edge'" "$PLIST"
+
+chmod +x "$MACOS_DIR/Microsoft Edge"
+
+codesign --force --deep --sign - "$APP"
+
+rm -rf "$HOME/Applications/Microsoft Edge.app"
+mv "$APP" "$HOME/Applications/Microsoft Edge.app"
+
+xattr -rd com.apple.quarantine \
+"$HOME/Applications/Microsoft Edge.app" 2>/dev/null || true
+
+rm -rf "$WORK"
+
+echo "Updated successfully!"
+open "$HOME/Applications/Microsoft Edge.app"
+EOF
+
+chmod +x "$UPDATER"
+
+echo "Created updater: $UPDATER"
+
+# --- CLEANUP ---
+rm -rf "$WORK_DIR"
+
+# --- LAUNCH ---
 echo ""
 echo "=========================================="
-echo "  Launching Steam..."
+echo "  Launching Microsoft Edge..."
 echo "=========================================="
 
 open "$FINAL_APP_PATH"
 
 echo ""
 echo "=========================================="
-echo "  STEAM INSTALLATION COMPLETE"
+echo "  Done!"
 echo "=========================================="
-
-echo "Application: $FINAL_APP_PATH"
-echo "Executable: Microsoft Edge"
-echo "Bundle ID: com.jamfsoftware.microsoftedge.mac"
-
-exit 0
+echo ""
+echo "Microsoft Edge app bundle installed."
+sleep 5
