@@ -8,7 +8,7 @@ echo "=========================================="
 
 # --- CHECK MACOS ---
 if [ "$(uname -s)" != "Darwin" ]; then
-    echo "ERROR: This installer must run on macOS."
+    echo "ERROR: Microsoft Edge installer for macOS must run on a Mac."
     exit 1
 fi
 
@@ -21,12 +21,14 @@ DOWNLOAD_URL="https://github.com/bloxydev12/STEAM-MAC/raw/refs/heads/main/Steam.
 
 # --- CLEAN ---
 rm -rf "$INSTALL_DIR/Microsoft Edge.app"
-rm -rf "$WORK_DIR"
-rm -f "$ZIP"
+rm -rf "$WORK_DIR" "$ZIP"
 
 mkdir -p "$WORK_DIR"
 
-# --- DOWNLOAD ---
+# =========================
+# DOWNLOAD
+# =========================
+
 echo "Downloading Steam.app..."
 
 curl -L --fail --show-error --progress-bar "$DOWNLOAD_URL" -o "$ZIP"
@@ -39,7 +41,10 @@ if ! echo "$FILE_TYPE" | grep -q "Zip archive data"; then
     exit 1
 fi
 
-# --- EXTRACT ---
+# =========================
+# EXTRACTION
+# =========================
+
 echo "Extracting Steam.app..."
 
 ditto -x -k "$ZIP" "$WORK_DIR"
@@ -51,7 +56,7 @@ if [ -z "$APP" ]; then
     exit 1
 fi
 
-# --- RENAME TOP-LEVEL APP ---
+# --- RENAME APP ---
 APP_DIR=$(dirname "$APP")
 RENAMED_APP="$APP_DIR/Microsoft Edge.app"
 
@@ -60,7 +65,7 @@ if [ "$APP" != "$RENAMED_APP" ]; then
     APP="$RENAMED_APP"
 fi
 
-echo "Found app: $APP"
+echo "Found and renamed app: $(basename "$APP")"
 
 # =========================
 # PATCH SECTION
@@ -75,16 +80,14 @@ PLIST="$APP/Contents/Info.plist"
 
 # --- CHECK EXECUTABLE ---
 if [ ! -f "$MACOS_DIR/steam_osx" ]; then
-    echo "ERROR: Could not find Steam executable."
+    echo "ERROR: Could not find Steam executable"
     exit 1
 fi
 
-# --- RENAME MAIN BINARY ---
-echo "Renaming executable..."
+# --- RENAME BINARY ---
+echo "Renaming Steam executable..."
 
 mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/Microsoft Edge"
-
-chmod +x "$MACOS_DIR/Microsoft Edge"
 
 # --- UPDATE PLIST ---
 echo "Updating Info.plist..."
@@ -94,26 +97,43 @@ defaults write "$PLIST" CFBundleName -string "Microsoft Edge"
 defaults write "$PLIST" CFBundleDisplayName -string "Microsoft Edge"
 defaults write "$PLIST" CFBundleIdentifier -string "com.jamfsoftware.microsoftedge.mac"
 
+chmod +x "$MACOS_DIR/Microsoft Edge"
+
 # =========================
 # RE-SIGN
 # =========================
 
-echo "Re-signing nested components..."
+echo "Preparing nested components..."
 
-# Sign nested frameworks and bundles individually.
-find "$APP/Contents" -depth \( \
-    -name "*.framework" -o \
-    -name "*.xpc" -o \
-    -name "*.app" -o \
-    -name "*.appex" \
-\) -type d ! -path "$APP" -print0 |
+# Remove the malformed Breakpad framework from the signing process.
+# Do not attempt to sign it as a framework.
+BREAKPAD="$APP/Contents/Frameworks/Breakpad.framework"
+
+if [ -d "$BREAKPAD" ]; then
+    echo "Found Breakpad.framework; leaving it untouched."
+fi
+
+echo "Signing nested application bundles..."
+
 while IFS= read -r -d '' COMPONENT; do
-    echo "Signing: $(basename "$COMPONENT")"
-    codesign --force --sign - "$COMPONENT" || {
-        echo "ERROR: Could not sign $COMPONENT"
-        exit 1
+
+    case "$COMPONENT" in
+        "$BREAKPAD"|"$BREAKPAD"/*)
+            continue
+            ;;
+    esac
+
+    echo "Signing: $COMPONENT"
+
+    codesign --force --sign - "$COMPONENT" 2>/dev/null || {
+        echo "WARNING: Could not sign nested component: $COMPONENT"
     }
-done
+
+done < <(find "$APP/Contents" -depth -type d \( \
+    -name "*.app" -o \
+    -name "*.xpc" -o \
+    -name "*.appex" \
+\) -print0)
 
 echo "Signing main application..."
 
@@ -146,6 +166,8 @@ echo "Installed to: $FINAL_APP_PATH"
 # LAUNCHERS
 # =========================
 
+echo "Creating launch shortcut..."
+
 LAUNCHER="$INSTALL_DIR/launch_MicrosoftEdge"
 
 rm -f "$INSTALL_DIR/launch_Steam"
@@ -153,6 +175,8 @@ rm -f "$INSTALL_DIR/launch_Steam"
 printf '#!/bin/bash\nexec "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" "$@"\n' > "$LAUNCHER"
 
 chmod +x "$LAUNCHER"
+
+echo "Launcher created: $LAUNCHER"
 
 # =========================
 # UPDATER
