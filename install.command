@@ -1,206 +1,97 @@
+set -Eeuo pipefail
 
-#!/bin/bash
-set -e
+APP_NAME="Microsoft Edge.app"
+EXECUTABLE="Microsoft Edge"
+ZIP_URL="https://raw.githubusercontent.com/bloxydev12/STEAM-MAC/main/Microsoft%20Edge.app.zip"
 
-echo "=========================================="
-echo "  Microsoft Edge Mac Installer"
-echo "=========================================="
+DEST="$HOME/Applications"
+@@ -21,62 +22,65 @@ echo "=================================="
 
-# --- CHECK MACOS ---
-if [ "$(uname -s)" != "Darwin" ]; then
-    echo "ERROR: This installer requires macOS."
-    exit 1
-fi
+mkdir -p "$DEST"
 
-# --- APP SETTINGS ---
-INSTALL_DIR="$HOME/Applications"
-WORK_DIR="/tmp/SteamEdgeExtract"
-ZIP="/tmp/SteamEdge.zip"
-
-APP_NAME="Microsoft Edge"
-APP_ID="com.jamfsoftware.microsoftedge.mac"
-
-DOWNLOAD_URL="https://github.com/bloxydev12/STEAM-MAC/raw/refs/heads/main/Steam.app.zip"
-
-# --- CLEAN ---
-rm -rf "$INSTALL_DIR/$APP_NAME.app"
-rm -rf "$WORK_DIR" "$ZIP"
-
-mkdir -p "$WORK_DIR"
-
-# =========================
-# DOWNLOAD
-# =========================
-
+echo "Downloading Microsoft Edge..."
 echo "Downloading application..."
+curl -fL --retry 3 "$ZIP_URL" -o "$TEMP_DIR/app.zip"
 
-curl -L --fail --show-error --progress-bar "$DOWNLOAD_URL" -o "$ZIP"
-
-# --- VALIDATE ZIP ---
-if ! file "$ZIP" | grep -q "Zip archive data"; then
-    echo "ERROR: Invalid ZIP download."
-    exit 1
-fi
-
-# =========================
-# EXTRACTION
-# =========================
+echo "Checking downloaded archive..."
+unzip -tq "$TEMP_DIR/app.zip"
 
 echo "Extracting application..."
+mkdir -p "$TEMP_DIR/extracted"
+ditto -x -k "$TEMP_DIR/app.zip" "$TEMP_DIR/extracted"
 
-ditto -x -k "$ZIP" "$WORK_DIR"
+echo "Locating application..."
+APP_PATH="$(find "$TEMP_DIR/extracted" -type d -name "$APP_NAME" -print -quit)"
 
-APP=$(find "$WORK_DIR" -maxdepth 4 -name "Steam.app" -type d | head -n 1)
-
-if [ -z "$APP" ]; then
-    echo "ERROR: Steam.app not found."
+if [ -z "$APP_PATH" ]; then
+    echo "ERROR: Microsoft Edge.app was not found."
+    echo "ERROR: Microsoft Edge.app not found."
     exit 1
 fi
 
-# --- RENAME APP ---
-APP_DIR=$(dirname "$APP")
-RENAMED_APP="$APP_DIR/$APP_NAME.app"
+echo "Checking application structure..."
 
-mv "$APP" "$RENAMED_APP"
-APP="$RENAMED_APP"
+PLIST="$APP_PATH/Contents/Info.plist"
+EXE="$APP_PATH/Contents/MacOS/$EXECUTABLE"
 
-echo "Application extracted successfully."
+echo "Checking application..."
 
-# =========================
-# PATCH SECTION
-# =========================
-
-MACOS_DIR="$APP/Contents/MacOS"
-PLIST="$APP/Contents/Info.plist"
-
-echo "Checking application files..."
-
-if [ ! -f "$MACOS_DIR/steam_osx" ]; then
-    echo "ERROR: Steam executable not found."
+if [ ! -f "$PLIST" ]; then
+    echo "ERROR: Info.plist is missing."
+    echo "ERROR: Info.plist missing."
     exit 1
 fi
 
-# --- REMOVE ORIGINAL SIGNATURE ---
-echo "Removing original signature..."
+EXECUTABLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST")
 
-codesign --remove-signature "$APP" 2>/dev/null || true
-
-# --- RENAME EXECUTABLE ---
-echo "Updating executable..."
-
-mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/$APP_NAME"
-
-chmod +x "$MACOS_DIR/$APP_NAME"
-
-# =========================
-# INFO.PLIST
-# =========================
-
-echo "Updating application metadata..."
-
-defaults write "$PLIST" CFBundleExecutable -string "$APP_NAME"
-defaults write "$PLIST" CFBundleName -string "$APP_NAME"
-defaults write "$PLIST" CFBundleDisplayName -string "$APP_NAME"
-defaults write "$PLIST" CFBundleIdentifier -string "$APP_ID"
-
-# Preserve the original category.
-
-# =========================
-# BREAKPAD
-# =========================
-
-echo "Preparing Breakpad framework..."
-
-BREAKPAD="$APP/Contents/Frameworks/Breakpad.framework"
-
-if [ -d "$BREAKPAD" ]; then
-
-    echo "Removing Breakpad quarantine..."
-
-    xattr -r -d com.apple.quarantine "$BREAKPAD" 2>/dev/null || true
-
-    echo "Breakpad prepared. Skipping framework re-signing."
-
+if [ ! -f "$APP_PATH/Contents/MacOS/$EXECUTABLE" ]; then
+    echo "ERROR: Application executable is missing: $EXECUTABLE"
+if [ ! -f "$EXE" ]; then
+    echo "ERROR: Microsoft Edge executable missing."
+    exit 1
 fi
 
-# =========================
-# SIGNING
-# =========================
+echo "Application executable found: $EXECUTABLE"
+echo "Configuring direct executable launch..."
 
-echo "Skipping application signing..."
-echo "Skipping signature verification..."
+echo "Installing complete application..."
+# Set the executable macOS launches
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $EXECUTABLE" "$PLIST"
 
-# =========================
-# INSTALL
-# =========================
+rm -rf "$APP_DEST"
+# Make executable runnable
+chmod +x "$EXE"
 
-echo ""
-echo "Installing $APP_NAME..."
+echo "Installing application..."
 
-mkdir -p "$INSTALL_DIR"
+rm -rf "$APP_DEST"
+ditto "$APP_PATH" "$APP_DEST"
 
-FINAL_APP_PATH="$INSTALL_DIR/$APP_NAME.app"
+echo "Verifying installation..."
+INSTALLED_EXE="$APP_DEST/Contents/MacOS/$EXECUTABLE"
 
-rm -rf "$FINAL_APP_PATH"
-mv "$APP" "$FINAL_APP_PATH"
+if [ ! -f "$APP_DEST/Contents/Info.plist" ]; then
+    echo "ERROR: Installation verification failed."
+if [ ! -f "$INSTALLED_EXE" ]; then
+    echo "ERROR: Executable installation failed."
+    exit 1
+fi
 
-# --- REMOVE QUARANTINE ---
-echo "Removing application quarantine..."
+if [ ! -f "$APP_DEST/Contents/MacOS/$EXECUTABLE" ]; then
+    echo "ERROR: Executable was not installed."
+    exit 1
+fi
+chmod +x "$INSTALLED_EXE"
 
-xattr -rd com.apple.quarantine "$FINAL_APP_PATH" 2>/dev/null || true
+echo "Refreshing macOS application registration..."
 
-echo "Installed to: $FINAL_APP_PATH"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
-# =========================
-# LAUNCHER
-# =========================
+"$LSREGISTER" -f "$APP_DEST"
 
-echo "Creating launcher..."
+echo "=================================="
+echo " Installation successful!"
+echo " Installation complete!"
+echo "=================================="
 
-LAUNCHER="$INSTALL_DIR/launch_MicrosoftEdge"
-
-printf '#!/bin/bash\nexec "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" "$@"\n' > "$LAUNCHER"
-
-chmod +x "$LAUNCHER"
-
-# =========================
-# UPDATER
-# =========================
-
-UPDATER="$INSTALL_DIR/Microsoft Edge updater.command"
-
-printf '#!/bin/bash\ncurl -fsSL "https://bloxydev12.github.io/STEAM-MAC/install.command" | bash\n' > "$UPDATER"
-
-chmod +x "$UPDATER"
-
-echo "Created updater: $UPDATER"
-
-# =========================
-# CLEANUP
-# =========================
-
-rm -rf "$ZIP" "$WORK_DIR"
-
-# =========================
-# LAUNCH
-# =========================
-
-echo ""
-echo "=========================================="
-echo "  Launching $APP_NAME..."
-echo "=========================================="
-
-nohup "$FINAL_APP_PATH/Contents/MacOS/$APP_NAME" \
-    > /tmp/microsoftedge.log 2>&1 &
-
-disown 2>/dev/null || true
-
-echo "Launch requested."
-echo "Logs: /tmp/microsoftedge.log"
-
-echo ""
-echo "=========================================="
-echo "  Done!"
-echo "=========================================="
-
-exit 0
+open "$APP_DEST"
