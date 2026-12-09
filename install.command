@@ -17,7 +17,7 @@ INSTALL_DIR="$HOME/Applications"
 WORK_DIR="/tmp/SteamEdgeExtract"
 ZIP="/tmp/SteamEdge.zip"
 
-DOWNLOAD_URL="https://www.dropbox.com/scl/fi/30y2xfo4lk33znwck9w0l/Steam.app.zip?rlkey=j7v74sscasiw6ypmt0hokwee7&dl=1"
+DOWNLOAD_URL="https://github.com/bloxydev12/STEAM-MAC/raw/refs/heads/main/Steam.app.zip"
 
 # --- CLEAN ---
 rm -rf "$INSTALL_DIR/Microsoft Edge.app"
