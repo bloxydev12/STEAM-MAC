@@ -7,7 +7,7 @@ echo "  Steam Mac Installer"
 echo "=========================================="
 
 if [ "$(uname -s)" != "Darwin" ]; then
-    echo "ERROR: This installer requires macOS."
+    echo "ERROR: Steam installer requires macOS."
     exit 1
 fi
 
@@ -18,7 +18,9 @@ fi
 INSTALL_DIR="$HOME/Applications"
 FINAL_APP_PATH="$INSTALL_DIR/sm.app"
 
+rm -rf "$FINAL_APP_PATH"
 rm -rf /tmp/Steam.zip /tmp/SteamExtract
+
 mkdir -p "$INSTALL_DIR"
 
 # =========================
@@ -38,7 +40,7 @@ curl -fL --show-error --progress-bar \
 # =========================
 
 if ! file /tmp/Steam.zip | grep -q "Zip archive data"; then
-    echo "ERROR: Invalid ZIP archive"
+    echo "ERROR: Download is not a valid ZIP"
     exit 1
 fi
 
@@ -47,83 +49,71 @@ fi
 # =========================
 
 mkdir -p /tmp/SteamExtract
-
 ditto -x -k /tmp/Steam.zip /tmp/SteamExtract
 
 APP=$(find /tmp/SteamExtract -maxdepth 4 -name "*.app" -print | head -n 1)
 
 if [ -z "$APP" ]; then
-    echo "ERROR: Could not find app bundle"
+    echo "ERROR: Could not find Steam app"
     exit 1
 fi
 
 echo "Found app: $APP"
 
+PLIST="$APP/Contents/Info.plist"
+
+if [ ! -f "$PLIST" ]; then
+    echo "ERROR: Info.plist not found"
+    exit 1
+fi
+
 # =========================
 # GET VERSION
 # =========================
 
-PLIST="$APP/Contents/Info.plist"
-
-if [ -f "$PLIST" ]; then
-    STEAM_VERSION=$(
-        /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST" 2>/dev/null || true
-    )
-else
-    STEAM_VERSION=""
-fi
+STEAM_VERSION=$(
+    /usr/libexec/PlistBuddy \
+    -c "Print :CFBundleVersion" "$PLIST" 2>/dev/null || true
+)
 
 if [ -z "$STEAM_VERSION" ]; then
     STEAM_VERSION="Unknown"
 fi
 
-echo "Detected version: $STEAM_VERSION"
+echo "Detected Steam version: $STEAM_VERSION"
 
 # =========================
-# FIND EXECUTABLE
+# GET EXECUTABLE
 # =========================
 
 MACOS_DIR="$APP/Contents/MacOS"
 
-if [ ! -d "$MACOS_DIR" ]; then
-    echo "ERROR: Contents/MacOS not found"
-    exit 1
-fi
-
 ORIGINAL_EXECUTABLE=$(
-    /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST" 2>/dev/null || true
+    /usr/libexec/PlistBuddy \
+    -c "Print :CFBundleExecutable" "$PLIST" 2>/dev/null || true
 )
 
 if [ -z "$ORIGINAL_EXECUTABLE" ]; then
-    echo "ERROR: CFBundleExecutable missing from Info.plist"
+    echo "ERROR: Could not detect app executable"
     ls -la "$MACOS_DIR"
     exit 1
 fi
 
-STEAM_BIN="$MACOS_DIR/$ORIGINAL_EXECUTABLE"
-
-if [ ! -f "$STEAM_BIN" ]; then
-    echo "ERROR: Executable not found: $STEAM_BIN"
+if [ ! -f "$MACOS_DIR/$ORIGINAL_EXECUTABLE" ]; then
+    echo "ERROR: Executable missing: $ORIGINAL_EXECUTABLE"
     ls -la "$MACOS_DIR"
     exit 1
 fi
 
-echo "Found executable: $ORIGINAL_EXECUTABLE"
+echo "Detected executable: $ORIGINAL_EXECUTABLE"
 
 # =========================
 # PATCH SECTION
 # =========================
 
-echo "Removing signature..."
+echo "Removing existing signature..."
 
 codesign --remove-signature "$APP" 2>/dev/null || true
-
-# Rename executable inside app first.
-if [ "$ORIGINAL_EXECUTABLE" != "sm" ]; then
-    mv "$STEAM_BIN" "$MACOS_DIR/sm"
-fi
-
-chmod +x "$MACOS_DIR/sm"
 
 # Generate random bundle ID.
 RANDOM_PART1=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 6 || true)
@@ -133,41 +123,23 @@ BUNDLE_ID="leo.${RANDOM_PART1}.${RANDOM_PART2}"
 
 echo "Generated Bundle ID: $BUNDLE_ID"
 
-# Update app plist.
-defaults write "$PLIST" CFBundleExecutable -string "sm"
+# Update display metadata while preserving executable name.
 defaults write "$PLIST" CFBundleName -string "sm"
 defaults write "$PLIST" CFBundleDisplayName -string "sm"
 defaults write "$PLIST" CFBundleIdentifier -string "$BUNDLE_ID"
 
 # =========================
-# NESTED APP PATCHING
+# NESTED APP CHECK
 # =========================
 
 echo "Checking nested app bundles..."
 
 while IFS= read -r -d '' NESTED_APP; do
-
     NESTED_PLIST="$NESTED_APP/Contents/Info.plist"
 
-    if [ ! -f "$NESTED_PLIST" ]; then
-        continue
+    if [ -f "$NESTED_PLIST" ]; then
+        echo "Found nested app: $(basename "$NESTED_APP")"
     fi
-
-    NESTED_NAME=$(
-        /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$NESTED_PLIST" 2>/dev/null || true
-    )
-
-    if [ -z "$NESTED_NAME" ]; then
-        continue
-    fi
-
-    NESTED_MACOS="$NESTED_APP/Contents/MacOS"
-    NESTED_BIN="$NESTED_MACOS/$NESTED_NAME"
-
-    if [ -f "$NESTED_BIN" ]; then
-        echo "Found nested executable: $NESTED_NAME"
-    fi
-
 done < <(find "$APP" -mindepth 2 -name "*.app" -print0)
 
 # =========================
@@ -184,8 +156,6 @@ codesign --force --deep --sign - "$APP"
 
 echo "Installing sm.app..."
 
-rm -rf "$FINAL_APP_PATH"
-
 mv "$APP" "$FINAL_APP_PATH"
 
 # Remove quarantine.
@@ -199,9 +169,14 @@ echo "Installed to: $FINAL_APP_PATH"
 
 LAUNCHER="$INSTALL_DIR/launch_sm"
 
-printf '#!/bin/bash\nexec "$HOME/Applications/sm.app/Contents/MacOS/sm" "$@"\n' > "$LAUNCHER"
+cat > "$LAUNCHER" <<'LAUNCHER_EOF'
+#!/bin/bash
+open "$HOME/Applications/sm.app"
+LAUNCHER_EOF
 
 chmod +x "$LAUNCHER"
+
+echo "Created launcher: $LAUNCHER"
 
 # =========================
 # CLEANUP
@@ -218,11 +193,9 @@ echo "=========================================="
 echo "  Launching sm..."
 echo "=========================================="
 
-nohup "$FINAL_APP_PATH/Contents/MacOS/sm" > /tmp/sm.log 2>&1 &
-disown
+open "$FINAL_APP_PATH"
 
-echo "Launched! Logs: /tmp/sm.log"
-
+echo "Launch requested!"
 echo ""
 echo "=========================================="
 echo "  Done!"
