@@ -13,9 +13,19 @@ fi
 
 echo "Fetching Steam version..."
 
-# --- GET VERSION ---
-STEAM_VERSION="Unknown"
-echo "Detected version: $STEAM_VERSION"
+# --- GET STEAM VERSION ---
+echo "Fetching Steam version..."
+
+STEAM_VERSION=$(
+    defaults read "$APP/Contents/Info" CFBundleVersion 2>/dev/null || echo ""
+)
+
+if [ -z "$STEAM_VERSION" ]; then
+    STEAM_VERSION="Unknown"
+    echo "WARNING: Could not detect Steam version"
+else
+    echo "Detected Steam version: $STEAM_VERSION"
+fi
 
 # --- CLEAN ---
 rm -rf "$HOME/Applications/sm.app"
