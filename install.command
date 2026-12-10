@@ -12,35 +12,42 @@ if [ "$(uname -s)" != "Darwin" ]; then
 fi
 
 # =========================
-# CLEAN
+# CONFIGURATION
 # =========================
 
 INSTALL_DIR="$HOME/Applications"
 FINAL_APP_PATH="$INSTALL_DIR/sm.app"
 
-rm -rf "$FINAL_APP_PATH"
-rm -rf /tmp/Steam.zip /tmp/SteamExtract
+ZIP="/tmp/Steam.zip"
+EXTRACT="/tmp/SteamExtract"
+
+DOWNLOAD_URL="https://www.dropbox.com/scl/fi/q4orvsqq0x455f6q51pdt/Steam.app.zip?rlkey=80mfedn4pdna8skpovn1zcp10&st=n6x0cnyg&dl=1"
 
 mkdir -p "$INSTALL_DIR"
+
+# =========================
+# CLEAN
+# =========================
+
+rm -rf "$ZIP" "$EXTRACT"
 
 # =========================
 # DOWNLOAD
 # =========================
 
-DOWNLOAD_URL="https://www.dropbox.com/scl/fi/q4orvsqq0x455f6q51pdt/Steam.app.zip?rlkey=80mfedn4pdna8skpovn1zcp10&st=n6x0cnyg&dl=1"
-
 echo "Downloading Steam..."
 
 curl -fL --show-error --progress-bar \
     "$DOWNLOAD_URL" \
-    -o /tmp/Steam.zip
+    -o "$ZIP"
 
 # =========================
 # VALIDATE
 # =========================
 
-if ! file /tmp/Steam.zip | grep -q "Zip archive data"; then
+if ! file "$ZIP" | grep -q "Zip archive data"; then
     echo "ERROR: Download is not a valid ZIP"
+    file "$ZIP"
     exit 1
 fi
 
@@ -48,118 +55,110 @@ fi
 # EXTRACT
 # =========================
 
-mkdir -p /tmp/SteamExtract
-ditto -x -k /tmp/Steam.zip /tmp/SteamExtract
+echo "Extracting Steam..."
 
-APP=$(find /tmp/SteamExtract -maxdepth 4 -name "*.app" -print | head -n 1)
+mkdir -p "$EXTRACT"
+ditto -x -k "$ZIP" "$EXTRACT"
+
+# =========================
+# FIND APP
+# =========================
+
+APP=""
+
+while IFS= read -r -d '' CANDIDATE; do
+    if [ -f "$CANDIDATE/Contents/Info.plist" ]; then
+        APP="$CANDIDATE"
+        break
+    fi
+done < <(find "$EXTRACT" -type d -name "*.app" -print0)
 
 if [ -z "$APP" ]; then
-    echo "ERROR: Could not find Steam app"
+    echo "ERROR: Could not find Steam.app"
+    find "$EXTRACT" -maxdepth 5 -print
     exit 1
 fi
 
 echo "Found app: $APP"
 
-PLIST="$APP/Contents/Info.plist"
-
-if [ ! -f "$PLIST" ]; then
-    echo "ERROR: Info.plist not found"
-    exit 1
-fi
-
 # =========================
 # GET VERSION
 # =========================
+
+PLIST="$APP/Contents/Info.plist"
 
 STEAM_VERSION=$(
     /usr/libexec/PlistBuddy \
     -c "Print :CFBundleVersion" "$PLIST" 2>/dev/null || true
 )
 
-if [ -z "$STEAM_VERSION" ]; then
-    STEAM_VERSION="Unknown"
-fi
-
-echo "Detected Steam version: $STEAM_VERSION"
-
-# =========================
-# GET EXECUTABLE
-# =========================
-
-MACOS_DIR="$APP/Contents/MacOS"
-
 ORIGINAL_EXECUTABLE=$(
     /usr/libexec/PlistBuddy \
     -c "Print :CFBundleExecutable" "$PLIST" 2>/dev/null || true
 )
 
-if [ -z "$ORIGINAL_EXECUTABLE" ]; then
-    echo "ERROR: Could not detect app executable"
+ORIGINAL_BUNDLE_ID=$(
+    /usr/libexec/PlistBuddy \
+    -c "Print :CFBundleIdentifier" "$PLIST" 2>/dev/null || true
+)
+
+echo "Detected Steam version: ${STEAM_VERSION:-Unknown}"
+echo "Detected executable: ${ORIGINAL_EXECUTABLE:-Unknown}"
+echo "Original Bundle ID: ${ORIGINAL_BUNDLE_ID:-Unknown}"
+
+# =========================
+# VERIFY EXECUTABLE
+# =========================
+
+MACOS_DIR="$APP/Contents/MacOS"
+
+if [ -z "$ORIGINAL_EXECUTABLE" ] ||
+   [ ! -f "$MACOS_DIR/$ORIGINAL_EXECUTABLE" ]; then
+
+    echo "ERROR: Steam executable not found"
     ls -la "$MACOS_DIR"
     exit 1
 fi
 
-if [ ! -f "$MACOS_DIR/$ORIGINAL_EXECUTABLE" ]; then
-    echo "ERROR: Executable missing: $ORIGINAL_EXECUTABLE"
-    ls -la "$MACOS_DIR"
-    exit 1
-fi
-
-echo "Detected executable: $ORIGINAL_EXECUTABLE"
+echo "Steam executable verified."
 
 # =========================
-# PATCH SECTION
+# PRESERVE APP STRUCTURE
 # =========================
 
-echo "Removing existing signature..."
+echo "Preserving Steam executable and frameworks..."
+echo "Preserving original bundle identifier..."
+echo "Preserving original code signature..."
 
-codesign --remove-signature "$APP" 2>/dev/null || true
-
-# Generate random bundle ID.
-RANDOM_PART1=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 6 || true)
-RANDOM_PART2=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 3 || true)
-
-BUNDLE_ID="leo.${RANDOM_PART1}.${RANDOM_PART2}"
-
-echo "Generated Bundle ID: $BUNDLE_ID"
-
-# Update display metadata while preserving executable name.
-defaults write "$PLIST" CFBundleName -string "sm"
-defaults write "$PLIST" CFBundleDisplayName -string "sm"
-defaults write "$PLIST" CFBundleIdentifier -string "$BUNDLE_ID"
-
-# =========================
-# NESTED APP CHECK
-# =========================
-
-echo "Checking nested app bundles..."
-
-while IFS= read -r -d '' NESTED_APP; do
-    NESTED_PLIST="$NESTED_APP/Contents/Info.plist"
-
-    if [ -f "$NESTED_PLIST" ]; then
-        echo "Found nested app: $(basename "$NESTED_APP")"
-    fi
-done < <(find "$APP" -mindepth 2 -name "*.app" -print0)
-
-# =========================
-# SIGN APP
-# =========================
-
-echo "Re-signing app..."
-
-codesign --force --deep --sign - "$APP"
+# Do not rename steam_osx.
+# Do not modify nested frameworks.
+# Do not change the original bundle identifier.
+# Do not ad-hoc re-sign the application.
 
 # =========================
 # INSTALL
 # =========================
 
-echo "Installing sm.app..."
+echo "Installing as sm.app..."
 
-mv "$APP" "$FINAL_APP_PATH"
+TEMP_APP="$INSTALL_DIR/sm-install-temp.app"
 
-# Remove quarantine.
-xattr -rd com.apple.quarantine "$FINAL_APP_PATH" 2>/dev/null || true
+rm -rf "$TEMP_APP"
+ditto "$APP" "$TEMP_APP"
+
+# Verify copied application.
+if [ ! -f "$TEMP_APP/Contents/Info.plist" ]; then
+    echo "ERROR: Application copy failed"
+    exit 1
+fi
+
+if [ ! -f "$TEMP_APP/Contents/MacOS/$ORIGINAL_EXECUTABLE" ]; then
+    echo "ERROR: Executable missing after installation"
+    exit 1
+fi
+
+rm -rf "$FINAL_APP_PATH"
+mv "$TEMP_APP" "$FINAL_APP_PATH"
 
 echo "Installed to: $FINAL_APP_PATH"
 
@@ -182,7 +181,7 @@ echo "Created launcher: $LAUNCHER"
 # CLEANUP
 # =========================
 
-rm -rf /tmp/Steam.zip /tmp/SteamExtract
+rm -rf "$ZIP" "$EXTRACT"
 
 # =========================
 # LAUNCH
@@ -190,16 +189,16 @@ rm -rf /tmp/Steam.zip /tmp/SteamExtract
 
 echo ""
 echo "=========================================="
-echo "  Launching sm..."
+echo "  Launching Steam..."
 echo "=========================================="
 
 open "$FINAL_APP_PATH"
 
 echo "Launch requested!"
+echo "Installed: $FINAL_APP_PATH"
 echo ""
 echo "=========================================="
 echo "  Done!"
 echo "=========================================="
 
-sleep 5
 exit 0
