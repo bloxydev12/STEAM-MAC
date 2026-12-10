@@ -130,11 +130,6 @@ echo "Preserving Steam executable and frameworks..."
 echo "Preserving original bundle identifier..."
 echo "Preserving original code signature..."
 
-# Do not rename steam_osx.
-# Do not modify nested frameworks.
-# Do not change the original bundle identifier.
-# Do not ad-hoc re-sign the application.
-
 # =========================
 # INSTALL
 # =========================
@@ -146,7 +141,6 @@ TEMP_APP="$INSTALL_DIR/sm-install-temp.app"
 rm -rf "$TEMP_APP"
 ditto "$APP" "$TEMP_APP"
 
-# Verify copied application.
 if [ ! -f "$TEMP_APP/Contents/Info.plist" ]; then
     echo "ERROR: Application copy failed"
     exit 1
@@ -160,7 +154,15 @@ fi
 rm -rf "$FINAL_APP_PATH"
 mv "$TEMP_APP" "$FINAL_APP_PATH"
 
-echo "Installed to: $FINAL_APP_PATH"
+# =========================
+# REMOVE EXTENDED ATTRIBUTES
+# =========================
+
+echo "Clearing extended attributes..."
+
+xattr -cr "$FINAL_APP_PATH"
+
+echo "Extended attributes cleared."
 
 # =========================
 # LAUNCHER
