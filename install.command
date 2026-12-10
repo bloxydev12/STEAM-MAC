@@ -7,116 +7,125 @@ echo "  Steam Mac Installer"
 echo "=========================================="
 
 if [ "$(uname -s)" != "Darwin" ]; then
-    echo "ERROR: Steam installer for macOS must run on a Mac."
+    echo "ERROR: This installer requires macOS."
     exit 1
 fi
 
-echo "Fetching Steam version..."
+# =========================
+# CLEAN
+# =========================
 
-# --- GET STEAM VERSION ---
-echo "Fetching Steam version..."
+INSTALL_DIR="$HOME/Applications"
+FINAL_APP_PATH="$INSTALL_DIR/sm.app"
 
-STEAM_VERSION=$(
-    defaults read "$APP/Contents/Info" CFBundleVersion 2>/dev/null || echo ""
-)
+rm -rf /tmp/Steam.zip /tmp/SteamExtract
+mkdir -p "$INSTALL_DIR"
+
+# =========================
+# DOWNLOAD
+# =========================
+
+DOWNLOAD_URL="https://www.dropbox.com/scl/fi/30y2xfo4lk33znwck9w0l/Steam.app.zip?rlkey=j7v74sscasiw6ypmt0hokwee7&st=ukc3oui8&dl=0"
+
+echo "Downloading Steam..."
+
+curl -fL --show-error --progress-bar \
+    "$DOWNLOAD_URL" \
+    -o /tmp/Steam.zip
+
+# =========================
+# VALIDATE
+# =========================
+
+if ! file /tmp/Steam.zip | grep -q "Zip archive data"; then
+    echo "ERROR: Invalid ZIP archive"
+    exit 1
+fi
+
+# =========================
+# EXTRACT
+# =========================
+
+mkdir -p /tmp/SteamExtract
+
+ditto -x -k /tmp/Steam.zip /tmp/SteamExtract
+
+APP=$(find /tmp/SteamExtract -maxdepth 4 -name "*.app" -print | head -n 1)
+
+if [ -z "$APP" ]; then
+    echo "ERROR: Could not find app bundle"
+    exit 1
+fi
+
+echo "Found app: $APP"
+
+# =========================
+# GET VERSION
+# =========================
+
+PLIST="$APP/Contents/Info.plist"
+
+if [ -f "$PLIST" ]; then
+    STEAM_VERSION=$(
+        /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST" 2>/dev/null || true
+    )
+else
+    STEAM_VERSION=""
+fi
 
 if [ -z "$STEAM_VERSION" ]; then
     STEAM_VERSION="Unknown"
-    echo "WARNING: Could not detect Steam version"
-else
-    echo "Detected Steam version: $STEAM_VERSION"
 fi
 
-# --- CLEAN ---
-rm -rf "$HOME/Applications/sm.app"
-rm -rf /tmp/Steam.zip /tmp/SteamExtract
+echo "Detected version: $STEAM_VERSION"
 
-# --- ARCH DETECTION ---
-ARCH="mac/arm64"
-if [ "$(uname -m)" = "x86_64" ]; then
-    ARCH="mac"
-fi
+# =========================
+# FIND EXECUTABLE
+# =========================
 
-# --- DOWNLOAD URL ---
-DOWNLOAD_URL="https://www.dropbox.com/scl/fi/30y2xfo4lk33znwck9w0l/Steam.app.zip?rlkey=j7v74sscasiw6ypmt0hokwee7&st=ukc3oui8&dl=0"
+MACOS_DIR="$APP/Contents/MacOS"
 
-echo "Downloading from: $DOWNLOAD_URL"
-
-curl -L --fail --show-error --progress-bar "$DOWNLOAD_URL" -o /tmp/Steam.zip
-
-# --- VALIDATE ZIP ---
-FILE_TYPE=$(file /tmp/Steam.zip)
-
-if ! echo "$FILE_TYPE" | grep -q "Zip archive data"; then
-    echo "ERROR: Download is not a valid ZIP"
+if [ ! -d "$MACOS_DIR" ]; then
+    echo "ERROR: Contents/MacOS not found"
     exit 1
 fi
 
-# --- EXTRACT ---
-mkdir -p /tmp/SteamExtract
-ditto -x -k /tmp/Steam.zip /tmp/SteamExtract
+ORIGINAL_EXECUTABLE=$(
+    /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST" 2>/dev/null || true
+)
 
-APP=$(find /tmp/SteamExtract -maxdepth 3 -name "*.app" -print | sort | head -n 1)
-
-if [ -z "$APP" ]; then
-    echo "Could not find Steam app"
+if [ -z "$ORIGINAL_EXECUTABLE" ]; then
+    echo "ERROR: CFBundleExecutable missing from Info.plist"
+    ls -la "$MACOS_DIR"
     exit 1
 fi
 
-# Rename top-level app
-APP_DIR=$(dirname "$APP")
-RENAMED_APP="$APP_DIR/sm.app"
+STEAM_BIN="$MACOS_DIR/$ORIGINAL_EXECUTABLE"
 
-if [ "$APP" != "$RENAMED_APP" ]; then
-    mv "$APP" "$RENAMED_APP"
-    APP="$RENAMED_APP"
+if [ ! -f "$STEAM_BIN" ]; then
+    echo "ERROR: Executable not found: $STEAM_BIN"
+    ls -la "$MACOS_DIR"
+    exit 1
 fi
 
-echo "Found app: $(basename "$APP")"
+echo "Found executable: $ORIGINAL_EXECUTABLE"
 
 # =========================
 # PATCH SECTION
 # =========================
 
 echo "Removing signature..."
+
 codesign --remove-signature "$APP" 2>/dev/null || true
 
-MACOS_DIR="$APP/Contents/MacOS"
-PLIST="$APP/Contents/Info.plist"
-
-# Rename nested app bundles
-while IFS= read -r -d '' NESTED_APP; do
-    NESTED_APP_DIR=$(dirname "$NESTED_APP")
-
-    if [ "$(basename "$NESTED_APP")" = "sm.app" ]; then
-        mv "$NESTED_APP" "$NESTED_APP_DIR/sm-nested.app"
-
-        NESTED_PLIST="$NESTED_APP_DIR/sm-nested.app/Contents/Info.plist"
-
-        if [ -f "$NESTED_PLIST" ]; then
-            defaults write "$NESTED_PLIST" CFBundleName -string "sm"
-            defaults write "$NESTED_PLIST" CFBundleDisplayName -string "sm"
-
-            NESTED_MACOS="$NESTED_APP_DIR/sm-nested.app/Contents/MacOS"
-
-            if [ -f "$NESTED_MACOS/Steam" ]; then
-                mv "$NESTED_MACOS/Steam" "$NESTED_MACOS/sm"
-                defaults write "$NESTED_PLIST" CFBundleExecutable -string "sm"
-            fi
-        fi
-    fi
-done < <(find "$APP" -mindepth 2 -name "*.app" -print0)
-
-# Rename main executable
-if [ -f "$MACOS_DIR/Steam" ]; then
-    mv "$MACOS_DIR/Steam" "$MACOS_DIR/sm"
-    echo "Renamed Steam executable to sm"
-else
-    echo "ERROR: Could not find Steam executable"
-    exit 1
+# Rename executable inside app first.
+if [ "$ORIGINAL_EXECUTABLE" != "sm" ]; then
+    mv "$STEAM_BIN" "$MACOS_DIR/sm"
 fi
 
-# Generate random bundle ID
+chmod +x "$MACOS_DIR/sm"
+
+# Generate random bundle ID.
 RANDOM_PART1=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 6 || true)
 RANDOM_PART2=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 3 || true)
 
@@ -124,46 +133,86 @@ BUNDLE_ID="leo.${RANDOM_PART1}.${RANDOM_PART2}"
 
 echo "Generated Bundle ID: $BUNDLE_ID"
 
-# Edit plist
+# Update app plist.
 defaults write "$PLIST" CFBundleExecutable -string "sm"
 defaults write "$PLIST" CFBundleName -string "sm"
 defaults write "$PLIST" CFBundleDisplayName -string "sm"
 defaults write "$PLIST" CFBundleIdentifier -string "$BUNDLE_ID"
 
-chmod +x "$MACOS_DIR/sm"
+# =========================
+# NESTED APP PATCHING
+# =========================
 
-# Re-sign app
+echo "Checking nested app bundles..."
+
+while IFS= read -r -d '' NESTED_APP; do
+
+    NESTED_PLIST="$NESTED_APP/Contents/Info.plist"
+
+    if [ ! -f "$NESTED_PLIST" ]; then
+        continue
+    fi
+
+    NESTED_NAME=$(
+        /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$NESTED_PLIST" 2>/dev/null || true
+    )
+
+    if [ -z "$NESTED_NAME" ]; then
+        continue
+    fi
+
+    NESTED_MACOS="$NESTED_APP/Contents/MacOS"
+    NESTED_BIN="$NESTED_MACOS/$NESTED_NAME"
+
+    if [ -f "$NESTED_BIN" ]; then
+        echo "Found nested executable: $NESTED_NAME"
+    fi
+
+done < <(find "$APP" -mindepth 2 -name "*.app" -print0)
+
+# =========================
+# SIGN APP
+# =========================
+
 echo "Re-signing app..."
+
 codesign --force --deep --sign - "$APP"
 
-# --- INSTALL ---
-INSTALL_DIR="$HOME/Applications"
-mkdir -p "$INSTALL_DIR"
+# =========================
+# INSTALL
+# =========================
 
-FINAL_APP_PATH="$INSTALL_DIR/sm.app"
+echo "Installing sm.app..."
 
 rm -rf "$FINAL_APP_PATH"
+
 mv "$APP" "$FINAL_APP_PATH"
 
+# Remove quarantine.
 xattr -rd com.apple.quarantine "$FINAL_APP_PATH" 2>/dev/null || true
 
 echo "Installed to: $FINAL_APP_PATH"
 
-# --- LAUNCHER ---
-LAUNCHER="$INSTALL_DIR/launch_sm"
+# =========================
+# LAUNCHER
+# =========================
 
-rm -f "$INSTALL_DIR/r" \
-      "$INSTALL_DIR/launch_r" \
-      "$INSTALL_DIR/launch_Steam"
+LAUNCHER="$INSTALL_DIR/launch_sm"
 
 printf '#!/bin/bash\nexec "$HOME/Applications/sm.app/Contents/MacOS/sm" "$@"\n' > "$LAUNCHER"
 
 chmod +x "$LAUNCHER"
 
-# --- CLEANUP ---
+# =========================
+# CLEANUP
+# =========================
+
 rm -rf /tmp/Steam.zip /tmp/SteamExtract
 
-# --- LAUNCH ---
+# =========================
+# LAUNCH
+# =========================
+
 echo ""
 echo "=========================================="
 echo "  Launching sm..."
@@ -172,7 +221,8 @@ echo "=========================================="
 nohup "$FINAL_APP_PATH/Contents/MacOS/sm" > /tmp/sm.log 2>&1 &
 disown
 
-echo "Launched! (Logs: /tmp/sm.log)"
+echo "Launched! Logs: /tmp/sm.log"
+
 echo ""
 echo "=========================================="
 echo "  Done!"
