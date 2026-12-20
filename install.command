@@ -35,56 +35,54 @@ mkdir -p "$INSTALL_DIR"
 # =========================
 
 cleanup() {
-    if mount | grep -Fq "$MOUNT_POINT"; then
-        hdiutil detach "$MOUNT_POINT" -quiet || true
-    fi
-
+    hdiutil detach "$MOUNT_POINT" -quiet 2>/dev/null || true
     rm -rf "$DMG" "$MOUNT_POINT" "$TEMP_APP"
 }
 
 trap cleanup EXIT
 
 # =========================
-# CLEAN OLD TEMP FILES
+# CLEAN OLD FILES
 # =========================
 
+echo ""
 echo "Cleaning temporary files..."
 
 rm -rf "$DMG" "$MOUNT_POINT" "$TEMP_APP"
 
 # =========================
-# DOWNLOAD OFFICIAL STEAM
+# DOWNLOAD
 # =========================
 
 echo ""
-echo "Downloading Steam from Valve's Steam CDN..."
+echo "Downloading Steam from Valve's CDN..."
 
 curl -fL --show-error --progress-bar \
     "$DOWNLOAD_URL" \
     -o "$DMG"
 
+if [ ! -s "$DMG" ]; then
+    echo "ERROR: Steam download is empty."
+    exit 1
+fi
+
 # =========================
-# VALIDATE DOWNLOAD
+# VALIDATE DISK IMAGE
 # =========================
 
 echo ""
-echo "Validating Steam DMG..."
+echo "Checking downloaded Steam image..."
 
-if ! file "$DMG" | grep -qi "Apple disk image"; then
-    echo "ERROR: Download is not a valid DMG."
+if ! hdiutil imageinfo "$DMG" >/dev/null 2>&1; then
+    echo "ERROR: Invalid Steam disk image."
     file "$DMG"
     exit 1
 fi
 
-if ! hdiutil verify "$DMG"; then
-    echo "ERROR: DMG verification failed."
-    exit 1
-fi
-
-echo "DMG verified successfully."
+echo "Steam disk image recognized successfully."
 
 # =========================
-# MOUNT DMG
+# MOUNT
 # =========================
 
 echo ""
@@ -92,10 +90,14 @@ echo "Mounting Steam installer..."
 
 mkdir -p "$MOUNT_POINT"
 
-hdiutil attach "$DMG" \
+if ! hdiutil attach "$DMG" \
     -readonly \
     -nobrowse \
-    -mountpoint "$MOUNT_POINT"
+    -mountpoint "$MOUNT_POINT"; then
+
+    echo "ERROR: Could not mount Steam installer."
+    exit 1
+fi
 
 # =========================
 # FIND STEAM.APP
@@ -114,14 +116,15 @@ while IFS= read -r -d '' CANDIDATE; do
 done < <(find "$MOUNT_POINT" -maxdepth 4 -type d -name "Steam.app" -print0)
 
 if [ -z "$APP" ]; then
-    echo "ERROR: Steam.app not found in DMG."
+    echo "ERROR: Steam.app not found."
+    find "$MOUNT_POINT" -maxdepth 4 -print
     exit 1
 fi
 
 echo "Found: $APP"
 
 # =========================
-# READ ORIGINAL APP INFO
+# READ APP INFORMATION
 # =========================
 
 PLIST="$APP/Contents/Info.plist"
@@ -147,7 +150,7 @@ echo "Executable: ${ORIGINAL_EXECUTABLE:-Unknown}"
 echo "Bundle ID: ${ORIGINAL_BUNDLE_ID:-Unknown}"
 
 # =========================
-# VERIFY APP STRUCTURE
+# VERIFY EXECUTABLE
 # =========================
 
 if [ -z "$ORIGINAL_EXECUTABLE" ] ||
@@ -160,7 +163,7 @@ fi
 echo "Steam executable verified."
 
 # =========================
-# PRESERVE ORIGINAL APP
+# COPY APPLICATION
 # =========================
 
 echo ""
@@ -168,14 +171,7 @@ echo "Preserving original Steam application..."
 echo "Preserving executable..."
 echo "Preserving frameworks..."
 echo "Preserving bundle identifier..."
-echo "Preserving original code signature..."
-
-# =========================
-# INSTALL
-# =========================
-
-echo ""
-echo "Installing Steam as sm.app..."
+echo "Preserving original signature..."
 
 ditto "$APP" "$TEMP_APP"
 
@@ -185,24 +181,38 @@ if [ ! -f "$TEMP_APP/Contents/Info.plist" ]; then
 fi
 
 if [ ! -f "$TEMP_APP/Contents/MacOS/$ORIGINAL_EXECUTABLE" ]; then
-    echo "ERROR: Steam executable missing after copying."
+    echo "ERROR: Executable missing after copying."
     exit 1
 fi
 
-# Verify the copied application signature.
+# =========================
+# VERIFY SIGNATURE
+# =========================
+
+echo ""
+echo "Verifying Steam application signature..."
+
 if ! codesign --verify --deep --strict --verbose=2 "$TEMP_APP"; then
     echo "ERROR: Steam signature verification failed."
     exit 1
 fi
 
-# Replace existing installation only after successful verification.
+echo "Steam signature verified."
+
+# =========================
+# INSTALL
+# =========================
+
+echo ""
+echo "Installing as sm.app..."
+
 rm -rf "$FINAL_APP_PATH"
 mv "$TEMP_APP" "$FINAL_APP_PATH"
 
-echo "Steam installed successfully."
+echo "Installation successful."
 
 # =========================
-# UNMOUNT INSTALLER
+# UNMOUNT
 # =========================
 
 echo ""
