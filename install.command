@@ -1,59 +1,47 @@
-bash
 #!/bin/bash
-set -Ee
+set -Eeuo pipefail
 
 echo "=========================================="
-echo "  Steam Mac Installer"
+echo "       Steam Mac Installer"
 echo "=========================================="
-
-# =========================
-# CHECK MACOS
-# =========================
-
-if [ "$(uname -s)" != "Darwin" ]; then
-    echo "ERROR: Steam installer requires macOS."
-    read -p "Press Enter to exit..."
-    exit 1
-fi
 
 # =========================
 # CONFIGURATION
 # =========================
 
 INSTALL_DIR="$HOME/Applications"
-FINAL_APP_PATH="$INSTALL_DIR/sm.app"
+FINAL_APP="$INSTALL_DIR/sm.app"
+TEMP_APP="$INSTALL_DIR/sm-install-temp.app"
 
 ZIP="/tmp/Steam.zip"
 EXTRACT="/tmp/SteamExtract"
-TEMP_APP="$INSTALL_DIR/sm-install-temp.app"
 
 DOWNLOAD_URL="https://www.dropbox.com/scl/fi/q4orvsqq0x455f6q51pdt/Steam.app.zip?rlkey=80mfedn4pdna8skpovn1zcp10&st=n6x0cnyg&dl=1"
 
 mkdir -p "$INSTALL_DIR"
 
 # =========================
-# ERROR HANDLER
+# ERROR HANDLING
 # =========================
 
-handle_error() {
+on_error() {
     echo ""
     echo "=========================================="
-    echo "  INSTALLATION FAILED"
+    echo "INSTALLATION FAILED"
+    echo "Line: $1"
     echo "=========================================="
-    echo "Error occurred at line: $1"
-    echo "Check the messages above."
-    read -p "Press Enter to exit..."
+    read -r -p "Press Enter to close..."
     exit 1
 }
 
-trap 'handle_error $LINENO' ERR
+trap 'on_error $LINENO' ERR
 
 # =========================
-# CLEAN OLD TEMP FILES
+# CLEAN TEMPORARY FILES
 # =========================
 
 echo ""
-echo "Cleaning old temporary files..."
+echo "Cleaning temporary files..."
 
 rm -rf "$ZIP" "$EXTRACT" "$TEMP_APP"
 
@@ -68,27 +56,19 @@ curl -fL --show-error --progress-bar \
     "$DOWNLOAD_URL" \
     -o "$ZIP"
 
-if [ ! -s "$ZIP" ]; then
-    echo "ERROR: Download is empty."
-    exit 1
-fi
-
-echo "Download completed."
-
 # =========================
 # VALIDATE ZIP
 # =========================
 
 echo ""
-echo "Validating ZIP..."
+echo "Validating download..."
 
 if ! file "$ZIP" | grep -q "Zip archive data"; then
-    echo "ERROR: Invalid ZIP archive."
-    file "$ZIP"
+    echo "ERROR: Invalid ZIP."
     exit 1
 fi
 
-echo "ZIP validated."
+unzip -tq "$ZIP"
 
 # =========================
 # EXTRACT
@@ -101,61 +81,86 @@ mkdir -p "$EXTRACT"
 
 ditto -x -k "$ZIP" "$EXTRACT"
 
-# =========================
-# FIND STEAM.APP
-# =========================
-
 APP="$EXTRACT/Steam.app"
 
 if [ ! -f "$APP/Contents/Info.plist" ]; then
     echo "ERROR: Steam.app not found."
-
     find "$EXTRACT" -maxdepth 4 -print
-
     exit 1
 fi
 
-echo "Found Steam.app."
-
 # =========================
-# READ INFO.PLIST
+# READ APPLICATION INFO
 # =========================
 
 PLIST="$APP/Contents/Info.plist"
 
-STEAM_VERSION=$(
+EXECUTABLE=$(
     /usr/libexec/PlistBuddy \
-    -c "Print :CFBundleVersion" "$PLIST" 2>/dev/null || true
+    -c "Print :CFBundleExecutable" "$PLIST"
 )
 
-ORIGINAL_EXECUTABLE=$(
+BUNDLE_ID=$(
     /usr/libexec/PlistBuddy \
-    -c "Print :CFBundleExecutable" "$PLIST" 2>/dev/null || true
+    -c "Print :CFBundleIdentifier" "$PLIST"
 )
 
-ORIGINAL_BUNDLE_ID=$(
+VERSION=$(
     /usr/libexec/PlistBuddy \
-    -c "Print :CFBundleIdentifier" "$PLIST" 2>/dev/null || true
+    -c "Print :CFBundleVersion" "$PLIST" 2>/dev/null || echo "Unknown"
 )
 
 echo ""
-echo "Steam version: ${STEAM_VERSION:-Unknown}"
-echo "Executable: ${ORIGINAL_EXECUTABLE:-Unknown}"
-echo "Bundle ID: ${ORIGINAL_BUNDLE_ID:-Unknown}"
+echo "Steam version: $VERSION"
+echo "Executable: $EXECUTABLE"
+echo "Bundle ID: $BUNDLE_ID"
 
 # =========================
 # VERIFY EXECUTABLE
 # =========================
 
-if [ -z "$ORIGINAL_EXECUTABLE" ] ||
-   [ ! -f "$APP/Contents/MacOS/$ORIGINAL_EXECUTABLE" ]; then
-
-    echo "ERROR: Steam executable missing."
-    ls -la "$APP/Contents/MacOS"
+if [ ! -f "$APP/Contents/MacOS/$EXECUTABLE" ]; then
+    echo "ERROR: Main executable missing."
     exit 1
 fi
 
-echo "Steam executable verified."
+# =========================
+# CHECK ICPSERVER
+# =========================
+
+echo ""
+echo "Checking Steam helper components..."
+
+ICPSERVER=$(
+    find "$APP" -iname "icpserver" -type f -print -quit
+)
+
+if [ -n "$ICPSERVER" ]; then
+    echo "Found icpserver:"
+    echo "$ICPSERVER"
+
+    if file "$ICPSERVER" | grep -q "Mach-O"; then
+        echo "icpserver binary detected."
+    else
+        echo "WARNING: icpserver is not a Mach-O executable."
+    fi
+else
+    echo "WARNING: icpserver was not found in this archive."
+fi
+
+# =========================
+# VERIFY ORIGINAL SIGNATURE
+# =========================
+
+echo ""
+echo "Checking original Steam signature..."
+
+if codesign --verify --deep --strict "$APP" 2>/dev/null; then
+    echo "Steam signature verification passed."
+else
+    echo "WARNING: Steam signature verification did not pass."
+    echo "The original application will not be modified."
+fi
 
 # =========================
 # COPY APPLICATION
@@ -171,13 +176,6 @@ if [ ! -f "$TEMP_APP/Contents/Info.plist" ]; then
     exit 1
 fi
 
-if [ ! -f "$TEMP_APP/Contents/MacOS/$ORIGINAL_EXECUTABLE" ]; then
-    echo "ERROR: Executable missing after copy."
-    exit 1
-fi
-
-echo "Application copied successfully."
-
 # =========================
 # INSTALL
 # =========================
@@ -185,102 +183,94 @@ echo "Application copied successfully."
 echo ""
 echo "Installing as sm.app..."
 
-rm -rf "$FINAL_APP_PATH"
+if [ -e "$FINAL_APP" ]; then
+    rm -rf "$FINAL_APP"
+fi
 
-mv "$TEMP_APP" "$FINAL_APP_PATH"
+mv "$TEMP_APP" "$FINAL_APP"
 
 # =========================
 # VERIFY INSTALLATION
 # =========================
 
 echo ""
-echo "Verifying installation..."
+echo "Verifying installed application..."
 
-if [ ! -d "$FINAL_APP_PATH" ]; then
-    echo "ERROR: sm.app was not installed."
+if [ ! -d "$FINAL_APP" ]; then
+    echo "ERROR: sm.app does not exist."
     exit 1
 fi
 
-if [ ! -f "$FINAL_APP_PATH/Contents/Info.plist" ]; then
-    echo "ERROR: Installed Info.plist missing."
+if [ ! -f "$FINAL_APP/Contents/Info.plist" ]; then
+    echo "ERROR: Info.plist missing."
     exit 1
 fi
 
-if [ ! -f "$FINAL_APP_PATH/Contents/MacOS/$ORIGINAL_EXECUTABLE" ]; then
-    echo "ERROR: Installed executable missing."
+if [ ! -f "$FINAL_APP/Contents/MacOS/$EXECUTABLE" ]; then
+    echo "ERROR: Steam executable missing."
     exit 1
 fi
-
-echo "Steam installation verified."
 
 # =========================
 # CREATE LAUNCHER
 # =========================
 
 echo ""
-echo "Creating Steam launcher..."
+echo "Creating launcher..."
 
 LAUNCHER="$INSTALL_DIR/launch_sm"
 
 cat > "$LAUNCHER" <<'LAUNCHER_EOF'
 #!/bin/bash
-open "$HOME/Applications/sm.app"
+exec open "$HOME/Applications/sm.app"
 LAUNCHER_EOF
 
 chmod +x "$LAUNCHER"
-
-echo "Launcher created."
 
 # =========================
 # CLEANUP
 # =========================
 
 echo ""
-echo "Removing temporary installer files..."
+echo "Cleaning temporary downloads..."
 
 rm -rf "$ZIP" "$EXTRACT"
 
 # =========================
-# FINAL VERIFICATION
+# FINAL CHECK
 # =========================
 
+if [ ! -d "$FINAL_APP" ]; then
+    echo "ERROR: Installation disappeared."
+    exit 1
+fi
+
 echo ""
-echo "Checking final installation..."
+echo "=========================================="
+echo "       INSTALLATION COMPLETE"
+echo "=========================================="
 
-if [ ! -d "$FINAL_APP_PATH" ]; then
-    echo "ERROR: sm.app disappeared after cleanup."
-    exit 1
-fi
-
-if [ ! -f "$FINAL_APP_PATH/Contents/Info.plist" ]; then
-    echo "ERROR: Info.plist missing."
-    exit 1
-fi
-
-echo "Application exists:"
-ls -ld "$FINAL_APP_PATH"
+echo "Application: $FINAL_APP"
+echo "Launcher: $LAUNCHER"
+echo "Version: $VERSION"
+echo "Executable: $EXECUTABLE"
 
 # =========================
 # LAUNCH
 # =========================
 
 echo ""
-echo "=========================================="
-echo "  Launching Steam..."
-echo "=========================================="
+echo "Opening Steam..."
 
-open "$FINAL_APP_PATH"
-
-echo ""
-echo "=========================================="
-echo "  INSTALLATION SUCCESSFUL"
-echo "=========================================="
-
-echo "Application: $FINAL_APP_PATH"
-echo "Launcher: $LAUNCHER"
-echo "Version: ${STEAM_VERSION:-Unknown}"
+if open "$FINAL_APP"; then
+    echo "Launch request sent."
+else
+    echo "WARNING: macOS could not launch Steam."
+    echo "The application is installed, but launch failed."
+    echo "Check macOS Privacy & Security for details."
+fi
 
 echo ""
-read -p "Installation finished. Press Enter to close..."
+read -r -p "Finished. Press Enter to close..."
 
 exit 0
