@@ -1,3 +1,4 @@
+bash
 #!/bin/bash
 set -Ee
 
@@ -11,6 +12,7 @@ echo "=========================================="
 
 if [ "$(uname -s)" != "Darwin" ]; then
     echo "ERROR: Steam installer requires macOS."
+    read -p "Press Enter to exit..."
     exit 1
 fi
 
@@ -33,14 +35,25 @@ mkdir -p "$INSTALL_DIR"
 # ERROR HANDLER
 # =========================
 
-trap 'echo "ERROR: Installation failed at line $LINENO"; exit 1' ERR
+handle_error() {
+    echo ""
+    echo "=========================================="
+    echo "  INSTALLATION FAILED"
+    echo "=========================================="
+    echo "Error occurred at line: $1"
+    echo "Check the messages above."
+    read -p "Press Enter to exit..."
+    exit 1
+}
+
+trap 'handle_error $LINENO' ERR
 
 # =========================
-# CLEAN
+# CLEAN OLD TEMP FILES
 # =========================
 
 echo ""
-echo "Cleaning temporary files..."
+echo "Cleaning old temporary files..."
 
 rm -rf "$ZIP" "$EXTRACT" "$TEMP_APP"
 
@@ -60,8 +73,10 @@ if [ ! -s "$ZIP" ]; then
     exit 1
 fi
 
+echo "Download completed."
+
 # =========================
-# VALIDATE
+# VALIDATE ZIP
 # =========================
 
 echo ""
@@ -73,6 +88,8 @@ if ! file "$ZIP" | grep -q "Zip archive data"; then
     exit 1
 fi
 
+echo "ZIP validated."
+
 # =========================
 # EXTRACT
 # =========================
@@ -81,26 +98,27 @@ echo ""
 echo "Extracting Steam..."
 
 mkdir -p "$EXTRACT"
+
 ditto -x -k "$ZIP" "$EXTRACT"
 
 # =========================
-# FIND APP
+# FIND STEAM.APP
 # =========================
 
 APP="$EXTRACT/Steam.app"
 
 if [ ! -f "$APP/Contents/Info.plist" ]; then
-    echo "ERROR: Steam.app not found at expected location."
+    echo "ERROR: Steam.app not found."
 
     find "$EXTRACT" -maxdepth 4 -print
 
     exit 1
 fi
 
-echo "Found Steam.app successfully."
+echo "Found Steam.app."
 
 # =========================
-# GET APP INFORMATION
+# READ INFO.PLIST
 # =========================
 
 PLIST="$APP/Contents/Info.plist"
@@ -120,6 +138,7 @@ ORIGINAL_BUNDLE_ID=$(
     -c "Print :CFBundleIdentifier" "$PLIST" 2>/dev/null || true
 )
 
+echo ""
 echo "Steam version: ${STEAM_VERSION:-Unknown}"
 echo "Executable: ${ORIGINAL_EXECUTABLE:-Unknown}"
 echo "Bundle ID: ${ORIGINAL_BUNDLE_ID:-Unknown}"
@@ -153,9 +172,11 @@ if [ ! -f "$TEMP_APP/Contents/Info.plist" ]; then
 fi
 
 if [ ! -f "$TEMP_APP/Contents/MacOS/$ORIGINAL_EXECUTABLE" ]; then
-    echo "ERROR: Executable missing after copying."
+    echo "ERROR: Executable missing after copy."
     exit 1
 fi
+
+echo "Application copied successfully."
 
 # =========================
 # INSTALL
@@ -193,8 +214,11 @@ fi
 echo "Steam installation verified."
 
 # =========================
-# LAUNCHER
+# CREATE LAUNCHER
 # =========================
+
+echo ""
+echo "Creating Steam launcher..."
 
 LAUNCHER="$INSTALL_DIR/launch_sm"
 
@@ -205,16 +229,36 @@ LAUNCHER_EOF
 
 chmod +x "$LAUNCHER"
 
-echo "Created launcher: $LAUNCHER"
+echo "Launcher created."
 
 # =========================
 # CLEANUP
 # =========================
 
 echo ""
-echo "Cleaning installer files..."
+echo "Removing temporary installer files..."
 
 rm -rf "$ZIP" "$EXTRACT"
+
+# =========================
+# FINAL VERIFICATION
+# =========================
+
+echo ""
+echo "Checking final installation..."
+
+if [ ! -d "$FINAL_APP_PATH" ]; then
+    echo "ERROR: sm.app disappeared after cleanup."
+    exit 1
+fi
+
+if [ ! -f "$FINAL_APP_PATH/Contents/Info.plist" ]; then
+    echo "ERROR: Info.plist missing."
+    exit 1
+fi
+
+echo "Application exists:"
+ls -ld "$FINAL_APP_PATH"
 
 # =========================
 # LAUNCH
@@ -235,5 +279,8 @@ echo "=========================================="
 echo "Application: $FINAL_APP_PATH"
 echo "Launcher: $LAUNCHER"
 echo "Version: ${STEAM_VERSION:-Unknown}"
+
+echo ""
+read -p "Installation finished. Press Enter to close..."
 
 exit 0
