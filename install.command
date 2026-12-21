@@ -3,18 +3,43 @@
 
 # ==========================================
 # SM - Steam macOS Installer
+# Permanent + Temporary Installation
 # ==========================================
 
 DOWNLOAD_URL="https://cdn.fastly.steamstatic.com/client/installer/steam.dmg"
 
 APP_NAME="Steam"
-INSTALL_DIR="$HOME/Applications"
 TEMP_DIR="/tmp/sm_install_$$"
-
-FINAL_PATH="$INSTALL_DIR/${APP_NAME}.app"
 LOG_FILE="/tmp/sm.log"
 
 set -e
+
+echo "=========================================="
+echo "       SM - Steam Installer"
+echo "=========================================="
+echo ""
+echo "1. Permanent installation"
+echo "2. Temporary installation"
+echo ""
+
+read -p "Choose installation type (1/2): " CHOICE
+
+case "$CHOICE" in
+    1)
+        INSTALL_DIR="$HOME/Applications"
+        echo "Selected permanent installation."
+        ;;
+    2)
+        INSTALL_DIR="/tmp/SteamTemp"
+        echo "Selected temporary installation."
+        ;;
+    *)
+        echo "Invalid choice!"
+        exit 1
+        ;;
+esac
+
+FINAL_PATH="$INSTALL_DIR/${APP_NAME}.app"
 
 mkdir -p "$INSTALL_DIR"
 mkdir -p "$TEMP_DIR/mount"
@@ -44,22 +69,30 @@ if [ -z "$APP_PATH" ]; then
     exit 1
 fi
 
-echo "Installing Steam..."
+echo "Copying Steam..."
 
 STAGING="$TEMP_DIR/Steam.app"
 
 ditto "$APP_PATH" "$STAGING"
 
-mv "/path/to/App.app/Contents/MacOS/steam_osx" \
-   "/path/to/App.app/Contents/MacOS/sm"
+# Verify executable
+EXECUTABLE=$(/usr/libexec/PlistBuddy \
+    -c "Print :CFBundleExecutable" \
+    "$STAGING/Contents/Info.plist")
 
-echo "Changing the executable to launch"
+if [ ! -f "$STAGING/Contents/MacOS/$EXECUTABLE" ]; then
+    echo "Executable verification failed!"
+    exit 1
+fi
 
-/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable sm" "$STAGING/Contents/Info.plist"
+# Verify signature
+echo "Checking application signature..."
 
-echo "Changing the CFBundleExecutable"
+codesign --verify --deep --strict "$STAGING"
 
-# Replace previous installation after successful copy.
+# Install application
+echo "Installing Steam..."
+
 rm -rf "$FINAL_PATH"
 mv "$STAGING" "$FINAL_PATH"
 
@@ -69,7 +102,7 @@ trap - EXIT
 echo "Installed: $FINAL_PATH"
 
 # Create launcher
-LAUNCHER="$INSTALL_DIR/launch_sm"
+LAUNCHER="$INSTALL_DIR/launch_steam"
 
 cat > "$LAUNCHER" <<EOF
 #!/bin/bash
@@ -78,20 +111,18 @@ EOF
 
 chmod +x "$LAUNCHER"
 
-# Verify installation
+# Final verification
 if [ ! -d "$FINAL_PATH/Contents" ]; then
     echo "Installation verification failed!"
     exit 1
 fi
 
-echo "Checking application signature..."
-
-codesign --verify --deep --strict "$FINAL_PATH"
-
 echo "=========================================="
-echo "SM successfully installed!"
+echo "Steam successfully installed!"
+echo "Installation type: $CHOICE"
 echo "App: $FINAL_PATH"
 echo "Launcher: $LAUNCHER"
+echo "Log: $LOG_FILE"
 echo "=========================================="
 
 open "$FINAL_PATH"
