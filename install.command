@@ -6,21 +6,24 @@
 # ==========================================
 
 DOWNLOAD_URL="https://cdn.fastly.steamstatic.com/client/installer/steam.dmg"
-APP_NAME="sm"
 
+APP_NAME="Steam"
 INSTALL_DIR="$HOME/Applications"
 TEMP_DIR="/tmp/sm_install_$$"
+
 FINAL_PATH="$INSTALL_DIR/${APP_NAME}.app"
 LOG_FILE="/tmp/sm.log"
 
 set -e
 
-mkdir -p "$INSTALL_DIR" "$TEMP_DIR" "$TEMP_DIR/mount"
+mkdir -p "$INSTALL_DIR"
+mkdir -p "$TEMP_DIR/mount"
 
 cleanup() {
     hdiutil detach "$TEMP_DIR/mount" -quiet 2>/dev/null || true
     rm -rf "$TEMP_DIR"
 }
+
 trap cleanup EXIT
 
 echo "Downloading Steam..."
@@ -41,12 +44,13 @@ if [ -z "$APP_PATH" ]; then
     exit 1
 fi
 
-echo "Copying Steam as sm.app..."
+echo "Installing Steam..."
 
-STAGING="$TEMP_DIR/sm.app"
+STAGING="$TEMP_DIR/Steam.app"
+
 ditto "$APP_PATH" "$STAGING"
 
-# Only replace the existing app after the new copy succeeds.
+# Replace previous installation after successful copy.
 rm -rf "$FINAL_PATH"
 mv "$STAGING" "$FINAL_PATH"
 
@@ -55,7 +59,7 @@ trap - EXIT
 
 echo "Installed: $FINAL_PATH"
 
-# Create launcher (Bash 3.2 compatible)
+# Create launcher
 LAUNCHER="$INSTALL_DIR/launch_sm"
 
 cat > "$LAUNCHER" <<EOF
@@ -65,13 +69,15 @@ EOF
 
 chmod +x "$LAUNCHER"
 
-echo "Launcher created: $LAUNCHER"
-
 # Verify installation
 if [ ! -d "$FINAL_PATH/Contents" ]; then
     echo "Installation verification failed!"
     exit 1
 fi
+
+echo "Checking application signature..."
+
+codesign --verify --deep --strict "$FINAL_PATH"
 
 echo "=========================================="
 echo "SM successfully installed!"
