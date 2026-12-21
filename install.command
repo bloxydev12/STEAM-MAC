@@ -1,79 +1,64 @@
 
 #!/bin/bash
 
-# ==========================================
-# SM - Steam macOS Installer
-# ==========================================
-
-DOWNLOAD_URL="https://cdn.fastly.steamstatic.com/client/installer/steam.dmg"
-APP_NAME="sm"
-
-INSTALL_DIR="$HOME/Applications"
-TEMP_DIR="/tmp/sm_install_$$"
-FINAL_PATH="$INSTALL_DIR/${APP_NAME}.app"
-
 set -e
 
-echo "================================"
-echo "       SM Steam Installer"
-echo "================================"
+APP_NAME="sm"
+INSTALL_DIR="$HOME/Applications"
+TEMP_DIR=$(mktemp -d)
+FINAL_PATH="$INSTALL_DIR/sm.app"
+DMG="$TEMP_DIR/steam.dmg"
+MOUNT="$TEMP_DIR/mount"
 
-mkdir -p "$INSTALL_DIR" "$TEMP_DIR"
-
-# Download
 echo "Downloading Steam..."
-curl -fL "$DOWNLOAD_URL" -o "$TEMP_DIR/steam.dmg"
 
-# Mount
-mkdir -p "$TEMP_DIR/mount"
+mkdir -p "$INSTALL_DIR" "$MOUNT"
 
-hdiutil attach "$TEMP_DIR/steam.dmg" \
-    -mountpoint "$TEMP_DIR/mount" \
-    -nobrowse -quiet
+curl -fL \
+"https://cdn.fastly.steamstatic.com/client/installer/steam.dmg" \
+-o "$DMG"
 
-# Find application
-APP_PATH=$(find "$TEMP_DIR/mount" \
-    -maxdepth 3 -name "Steam.app" -print -quit)
+echo "Mounting installer..."
+
+hdiutil attach "$DMG" \
+-mountpoint "$MOUNT" \
+-nobrowse -quiet
+
+APP_PATH=$(find "$MOUNT" -maxdepth 3 \
+-name "Steam.app" -print -quit)
 
 if [ -z "$APP_PATH" ]; then
-    echo "Steam.app not found!"
-    hdiutil detach "$TEMP_DIR/mount" -quiet || true
+    hdiutil detach "$MOUNT" -quiet || true
+    echo "Steam application not found."
+    rm -rf "$TEMP_DIR"
     exit 1
 fi
 
-# Copy application
 echo "Installing sm.app..."
+
 rm -rf "$FINAL_PATH"
 ditto "$APP_PATH" "$FINAL_PATH"
 
-hdiutil detach "$TEMP_DIR/mount" -quiet
+hdiutil detach "$MOUNT" -quiet
 
-# Generate random bundle identifier
-RANDOM_ID=$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 12 || true)
-BUNDLE_ID="leo.sm.${RANDOM_ID}"
-
-echo "Bundle ID: $BUNDLE_ID"
-
-# Rename executable only if safe to preserve app integrity
-echo "Preserving original Steam executable and signature."
+# Preserve original code signature.
+# Set Finder display name where supported.
+# The app bundle itself is named sm.app.
 
 # Create launcher
-cat > "$INSTALL_DIR/launch_sm" << EOF
+cat > "$INSTALL_DIR/launch_sm" <<EOF
 #!/bin/bash
 open "$FINAL_PATH"
 EOF
 
 chmod +x "$INSTALL_DIR/launch_sm"
 
-# Cleanup
 rm -rf "$TEMP_DIR"
 
-echo ""
-echo "Installed: $FINAL_PATH"
+echo "================================"
+echo "Installation complete!"
+echo "App: $FINAL_PATH"
 echo "Launcher: $INSTALL_DIR/launch_sm"
-echo ""
-echo "Launching SM..."
+echo "================================"
 
 open "$FINAL_PATH"
-
-echo "Done!"
