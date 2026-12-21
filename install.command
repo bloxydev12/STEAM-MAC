@@ -110,12 +110,11 @@ PLIST="$STAGING/Contents/Info.plist"
     -c "Set :CFBundleIdentifier $BUNDLE_ID" "$PLIST"
 
 # ==========================================
-# INSTALL PERMANENTLY
+# INSTALL APPLICATION
 # ==========================================
 
 echo "Installing sm.app..."
 
-# Keep existing installation until new copy is ready.
 BACKUP="$TEMP_DIR/sm_backup.app"
 
 if [ -d "$FINAL_PATH" ]; then
@@ -131,7 +130,7 @@ if ! mv "$STAGING" "$FINAL_PATH"; then
 fi
 
 # ==========================================
-# CLEANUP
+# CLEANUP TEMPORARY FILES
 # ==========================================
 
 cleanup
@@ -175,6 +174,22 @@ INSTALLED_ID=$(/usr/libexec/PlistBuddy \
 INSTALLED_EXEC=$(/usr/libexec/PlistBuddy \
     -c "Print :CFBundleExecutable" \
     "$FINAL_PATH/Contents/Info.plist")
+
+# ==========================================
+# REMOVE QUARANTINE ATTRIBUTE
+# ==========================================
+
+echo "Removing macOS quarantine attribute..."
+
+xattr -r -d com.apple.quarantine "$FINAL_PATH" 2>/dev/null || true
+
+# ==========================================
+# APPLY AD-HOC CODE SIGNATURE
+# ==========================================
+
+echo "Applying ad-hoc code signature..."
+
+codesign --deep --force --sign - "$FINAL_PATH"
 
 # ==========================================
 # SUCCESS
