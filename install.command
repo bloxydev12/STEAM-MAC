@@ -1,64 +1,82 @@
 
 #!/bin/bash
 
+# ==========================================
+# SM - Steam macOS Installer
+# ==========================================
+
+DOWNLOAD_URL="https://cdn.fastly.steamstatic.com/client/installer/steam.dmg"
+APP_NAME="sm"
+
+INSTALL_DIR="$HOME/Applications"
+TEMP_DIR="/tmp/sm_install_$$"
+FINAL_PATH="$INSTALL_DIR/${APP_NAME}.app"
+LOG_FILE="/tmp/sm.log"
+
 set -e
 
-APP_NAME="sm"
-INSTALL_DIR="$HOME/Applications"
-TEMP_DIR=$(mktemp -d)
-FINAL_PATH="$INSTALL_DIR/sm.app"
-DMG="$TEMP_DIR/steam.dmg"
-MOUNT="$TEMP_DIR/mount"
+mkdir -p "$INSTALL_DIR" "$TEMP_DIR" "$TEMP_DIR/mount"
+
+cleanup() {
+    hdiutil detach "$TEMP_DIR/mount" -quiet 2>/dev/null || true
+    rm -rf "$TEMP_DIR"
+}
+trap cleanup EXIT
 
 echo "Downloading Steam..."
 
-mkdir -p "$INSTALL_DIR" "$MOUNT"
+curl -fL "$DOWNLOAD_URL" -o "$TEMP_DIR/steam.dmg"
 
-curl -fL \
-"https://cdn.fastly.steamstatic.com/client/installer/steam.dmg" \
--o "$DMG"
+echo "Mounting Steam DMG..."
 
-echo "Mounting installer..."
+hdiutil attach "$TEMP_DIR/steam.dmg" \
+    -mountpoint "$TEMP_DIR/mount" \
+    -nobrowse -quiet
 
-hdiutil attach "$DMG" \
--mountpoint "$MOUNT" \
--nobrowse -quiet
-
-APP_PATH=$(find "$MOUNT" -maxdepth 3 \
--name "Steam.app" -print -quit)
+APP_PATH=$(find "$TEMP_DIR/mount" -maxdepth 3 \
+    -name "Steam.app" -print -quit)
 
 if [ -z "$APP_PATH" ]; then
-    hdiutil detach "$MOUNT" -quiet || true
-    echo "Steam application not found."
-    rm -rf "$TEMP_DIR"
+    echo "Steam.app not found!"
     exit 1
 fi
 
-echo "Installing sm.app..."
+echo "Copying Steam as sm.app..."
 
+STAGING="$TEMP_DIR/sm.app"
+ditto "$APP_PATH" "$STAGING"
+
+# Only replace the existing app after the new copy succeeds.
 rm -rf "$FINAL_PATH"
-ditto "$APP_PATH" "$FINAL_PATH"
+mv "$STAGING" "$FINAL_PATH"
 
-hdiutil detach "$MOUNT" -quiet
+cleanup
+trap - EXIT
 
-# Preserve original code signature.
-# Set Finder display name where supported.
-# The app bundle itself is named sm.app.
+echo "Installed: $FINAL_PATH"
 
-# Create launcher
-cat > "$INSTALL_DIR/launch_sm" <<EOF
+# Create launcher (Bash 3.2 compatible)
+LAUNCHER="$INSTALL_DIR/launch_sm"
+
+cat > "$LAUNCHER" <<EOF
 #!/bin/bash
 open "$FINAL_PATH"
 EOF
 
-chmod +x "$INSTALL_DIR/launch_sm"
+chmod +x "$LAUNCHER"
 
-rm -rf "$TEMP_DIR"
+echo "Launcher created: $LAUNCHER"
 
-echo "================================"
-echo "Installation complete!"
+# Verify installation
+if [ ! -d "$FINAL_PATH/Contents" ]; then
+    echo "Installation verification failed!"
+    exit 1
+fi
+
+echo "=========================================="
+echo "SM successfully installed!"
 echo "App: $FINAL_PATH"
-echo "Launcher: $INSTALL_DIR/launch_sm"
-echo "================================"
+echo "Launcher: $LAUNCHER"
+echo "=========================================="
 
 open "$FINAL_PATH"
