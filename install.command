@@ -1,48 +1,20 @@
 
 #!/bin/bash
-
 # ==========================================
 # SM - Steam macOS Installer
-# Permanent + Temporary Installation
 # ==========================================
 
 DOWNLOAD_URL="https://cdn.fastly.steamstatic.com/client/installer/steam.dmg"
-
-APP_NAME="Steam"
+APP_NAME="sm"
+INSTALL_DIR="$HOME/Applications"
 TEMP_DIR="/tmp/sm_install_$$"
+FINAL_PATH="$INSTALL_DIR/${APP_NAME}.app"
 LOG_FILE="/tmp/sm.log"
 
 set -e
 
-echo "=========================================="
-echo "       SM - Steam Installer"
-echo "=========================================="
-echo ""
-echo "1. Permanent installation"
-echo "2. Temporary installation"
-echo ""
-
-read -p "Choose installation type (1/2): " CHOICE
-
-case "$CHOICE" in
-    1)
-        INSTALL_DIR="$HOME/Applications"
-        echo "Selected permanent installation."
-        ;;
-    2)
-        INSTALL_DIR="/tmp/SteamTemp"
-        echo "Selected temporary installation."
-        ;;
-    *)
-        echo "Invalid choice!"
-        exit 1
-        ;;
-esac
-
-FINAL_PATH="$INSTALL_DIR/${APP_NAME}.app"
-
 mkdir -p "$INSTALL_DIR"
-mkdir -p "$TEMP_DIR/mount"
+mkdir -p "$TEMP_DIR" "$TEMP_DIR/mount"
 
 cleanup() {
     hdiutil detach "$TEMP_DIR/mount" -quiet 2>/dev/null || true
@@ -52,11 +24,9 @@ cleanup() {
 trap cleanup EXIT
 
 echo "Downloading Steam..."
-
 curl -fL "$DOWNLOAD_URL" -o "$TEMP_DIR/steam.dmg"
 
 echo "Mounting Steam DMG..."
-
 hdiutil attach "$TEMP_DIR/steam.dmg" \
     -mountpoint "$TEMP_DIR/mount" \
     -nobrowse -quiet
@@ -69,29 +39,44 @@ if [ -z "$APP_PATH" ]; then
     exit 1
 fi
 
-echo "Copying Steam..."
+echo "Copying Steam as sm.app..."
 
-STAGING="$TEMP_DIR/Steam.app"
-
+STAGING="$TEMP_DIR/sm.app"
 ditto "$APP_PATH" "$STAGING"
 
-# Verify executable
-EXECUTABLE=$(/usr/libexec/PlistBuddy \
-    -c "Print :CFBundleExecutable" \
-    "$STAGING/Contents/Info.plist")
+# ==========================================
+# Rename macOS executable
+# ==========================================
 
-if [ ! -f "$STAGING/Contents/MacOS/$EXECUTABLE" ]; then
-    echo "Executable verification failed!"
+echo "Renaming steam_osx to sm..."
+
+MACOS_DIR="$STAGING/Contents/MacOS"
+
+if [ ! -f "$MACOS_DIR/steam_osx" ]; then
+    echo "steam_osx executable not found!"
     exit 1
 fi
 
-# Verify signature
-echo "Checking application signature..."
+mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/sm"
 
-codesign --verify --deep --strict "$STAGING"
+chmod +x "$MACOS_DIR/sm"
 
+# ==========================================
+# Modify Info.plist
+# ==========================================
+
+echo "Updating Info.plist..."
+
+PLIST="$STAGING/Contents/Info.plist"
+
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable sm" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier sm" "$PLIST"
+
+# ==========================================
 # Install application
-echo "Installing Steam..."
+# ==========================================
+
+echo "Installing sm.app..."
 
 rm -rf "$FINAL_PATH"
 mv "$STAGING" "$FINAL_PATH"
@@ -101,8 +86,11 @@ trap - EXIT
 
 echo "Installed: $FINAL_PATH"
 
+# ==========================================
 # Create launcher
-LAUNCHER="$INSTALL_DIR/launch_steam"
+# ==========================================
+
+LAUNCHER="$INSTALL_DIR/launch_sm"
 
 cat > "$LAUNCHER" <<EOF
 #!/bin/bash
@@ -111,18 +99,40 @@ EOF
 
 chmod +x "$LAUNCHER"
 
-# Final verification
+echo "Launcher created: $LAUNCHER"
+
+# ==========================================
+# Verify installation
+# ==========================================
+
 if [ ! -d "$FINAL_PATH/Contents" ]; then
     echo "Installation verification failed!"
     exit 1
 fi
 
+EXECUTABLE="$FINAL_PATH/Contents/MacOS/sm"
+
+if [ ! -x "$EXECUTABLE" ]; then
+    echo "Executable verification failed!"
+    exit 1
+fi
+
+BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" \
+    "$FINAL_PATH/Contents/Info.plist")
+
+BUNDLE_EXEC=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" \
+    "$FINAL_PATH/Contents/Info.plist")
+
+echo "Bundle Identifier: $BUNDLE_ID"
+echo "Bundle Executable: $BUNDLE_EXEC"
+
 echo "=========================================="
-echo "Steam successfully installed!"
-echo "Installation type: $CHOICE"
+echo "SM successfully installed!"
 echo "App: $FINAL_PATH"
+echo "Executable: sm"
+echo "Bundle ID: sm"
 echo "Launcher: $LAUNCHER"
-echo "Log: $LOG_FILE"
 echo "=========================================="
 
 open "$FINAL_PATH"
+
