@@ -4,17 +4,36 @@
 # SM - Steam macOS Installer
 # ==========================================
 
+export LC_ALL=C
+
 DOWNLOAD_URL="https://cdn.fastly.steamstatic.com/client/installer/steam.dmg"
+
 APP_NAME="sm"
 INSTALL_DIR="$HOME/Applications"
-TEMP_DIR="/tmp/sm_install_$$"
 FINAL_PATH="$INSTALL_DIR/${APP_NAME}.app"
-LOG_FILE="/tmp/sm.log"
+
+TEMP_DIR="/tmp/sm_install_$$"
+LAUNCHER="$INSTALL_DIR/launch_sm"
 
 set -e
 
+# ==========================================
+# GENERATE RANDOM BUNDLE ID
+# ==========================================
+
+RANDOM_PART1=$(cat /dev/urandom | tr -dc 'a-z0-9' | head -c 3)
+RANDOM_PART2=$(cat /dev/urandom | tr -dc 'a-z0-9' | head -c 3)
+
+BUNDLE_ID="bloxydev.${RANDOM_PART1}.${RANDOM_PART2}"
+
+echo "Generated Bundle ID: $BUNDLE_ID"
+
+# ==========================================
+# CREATE DIRECTORIES
+# ==========================================
+
 mkdir -p "$INSTALL_DIR"
-mkdir -p "$TEMP_DIR" "$TEMP_DIR/mount"
+mkdir -p "$TEMP_DIR/mount"
 
 cleanup() {
     hdiutil detach "$TEMP_DIR/mount" -quiet 2>/dev/null || true
@@ -23,10 +42,20 @@ cleanup() {
 
 trap cleanup EXIT
 
+# ==========================================
+# DOWNLOAD STEAM
+# ==========================================
+
 echo "Downloading Steam..."
+
 curl -fL "$DOWNLOAD_URL" -o "$TEMP_DIR/steam.dmg"
 
+# ==========================================
+# MOUNT STEAM DMG
+# ==========================================
+
 echo "Mounting Steam DMG..."
+
 hdiutil attach "$TEMP_DIR/steam.dmg" \
     -mountpoint "$TEMP_DIR/mount" \
     -nobrowse -quiet
@@ -35,17 +64,22 @@ APP_PATH=$(find "$TEMP_DIR/mount" -maxdepth 3 \
     -name "Steam.app" -print -quit)
 
 if [ -z "$APP_PATH" ]; then
-    echo "Steam.app not found!"
+    echo "ERROR: Steam.app not found!"
     exit 1
 fi
+
+# ==========================================
+# COPY APPLICATION
+# ==========================================
 
 echo "Copying Steam as sm.app..."
 
 STAGING="$TEMP_DIR/sm.app"
+
 ditto "$APP_PATH" "$STAGING"
 
 # ==========================================
-# Rename macOS executable
+# RENAME EXECUTABLE
 # ==========================================
 
 echo "Renaming steam_osx to sm..."
@@ -53,7 +87,7 @@ echo "Renaming steam_osx to sm..."
 MACOS_DIR="$STAGING/Contents/MacOS"
 
 if [ ! -f "$MACOS_DIR/steam_osx" ]; then
-    echo "steam_osx executable not found!"
+    echo "ERROR: steam_osx executable not found!"
     exit 1
 fi
 
@@ -62,35 +96,54 @@ mv "$MACOS_DIR/steam_osx" "$MACOS_DIR/sm"
 chmod +x "$MACOS_DIR/sm"
 
 # ==========================================
-# Modify Info.plist
+# MODIFY INFO.PLIST
 # ==========================================
 
 echo "Updating Info.plist..."
 
 PLIST="$STAGING/Contents/Info.plist"
 
-/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable sm" "$PLIST"
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier sm" "$PLIST"
+/usr/libexec/PlistBuddy \
+    -c "Set :CFBundleExecutable sm" "$PLIST"
+
+/usr/libexec/PlistBuddy \
+    -c "Set :CFBundleIdentifier $BUNDLE_ID" "$PLIST"
 
 # ==========================================
-# Install application
+# INSTALL PERMANENTLY
 # ==========================================
 
 echo "Installing sm.app..."
 
-rm -rf "$FINAL_PATH"
-mv "$STAGING" "$FINAL_PATH"
+# Keep existing installation until new copy is ready.
+BACKUP="$TEMP_DIR/sm_backup.app"
+
+if [ -d "$FINAL_PATH" ]; then
+    mv "$FINAL_PATH" "$BACKUP"
+fi
+
+if ! mv "$STAGING" "$FINAL_PATH"; then
+    if [ -d "$BACKUP" ]; then
+        mv "$BACKUP" "$FINAL_PATH"
+    fi
+    echo "ERROR: Installation failed!"
+    exit 1
+fi
+
+# ==========================================
+# CLEANUP
+# ==========================================
 
 cleanup
 trap - EXIT
 
-echo "Installed: $FINAL_PATH"
+echo "Temporary files removed."
 
 # ==========================================
-# Create launcher
+# CREATE LAUNCHER
 # ==========================================
 
-LAUNCHER="$INSTALL_DIR/launch_sm"
+echo "Creating launcher..."
 
 cat > "$LAUNCHER" <<EOF
 #!/bin/bash
@@ -99,40 +152,46 @@ EOF
 
 chmod +x "$LAUNCHER"
 
-echo "Launcher created: $LAUNCHER"
+# ==========================================
+# VERIFY INSTALLATION
+# ==========================================
 
-# ==========================================
-# Verify installation
-# ==========================================
+echo "Verifying installation..."
 
 if [ ! -d "$FINAL_PATH/Contents" ]; then
-    echo "Installation verification failed!"
+    echo "ERROR: Application installation failed!"
     exit 1
 fi
 
-EXECUTABLE="$FINAL_PATH/Contents/MacOS/sm"
-
-if [ ! -x "$EXECUTABLE" ]; then
-    echo "Executable verification failed!"
+if [ ! -x "$FINAL_PATH/Contents/MacOS/sm" ]; then
+    echo "ERROR: Executable verification failed!"
     exit 1
 fi
 
-BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" \
+INSTALLED_ID=$(/usr/libexec/PlistBuddy \
+    -c "Print :CFBundleIdentifier" \
     "$FINAL_PATH/Contents/Info.plist")
 
-BUNDLE_EXEC=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" \
+INSTALLED_EXEC=$(/usr/libexec/PlistBuddy \
+    -c "Print :CFBundleExecutable" \
     "$FINAL_PATH/Contents/Info.plist")
 
-echo "Bundle Identifier: $BUNDLE_ID"
-echo "Bundle Executable: $BUNDLE_EXEC"
+# ==========================================
+# SUCCESS
+# ==========================================
 
+echo ""
 echo "=========================================="
-echo "SM successfully installed!"
-echo "App: $FINAL_PATH"
-echo "Executable: sm"
-echo "Bundle ID: sm"
-echo "Launcher: $LAUNCHER"
+echo "       SM SUCCESSFULLY INSTALLED!"
 echo "=========================================="
+echo "App:        $FINAL_PATH"
+echo "Executable: $INSTALLED_EXEC"
+echo "Bundle ID:  $INSTALLED_ID"
+echo "Launcher:   $LAUNCHER"
+echo "=========================================="
+
+# ==========================================
+# LAUNCH SM
+# ==========================================
 
 open "$FINAL_PATH"
-
