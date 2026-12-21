@@ -50,6 +50,15 @@ STAGING="$TEMP_DIR/Steam.app"
 
 ditto "$APP_PATH" "$STAGING"
 
+mv "/path/to/App.app/Contents/MacOS/steam_osx" \
+   "/path/to/App.app/Contents/MacOS/sm"
+
+echo "Changing the executable to launch"
+
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable sm" "$STAGING/Contents/Info.plist"
+
+echo "Changing the CFBundleExecutable"
+
 # Replace previous installation after successful copy.
 rm -rf "$FINAL_PATH"
 mv "$STAGING" "$FINAL_PATH"
